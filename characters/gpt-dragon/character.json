@@ -5,19 +5,26 @@
   "spritesheet": "spritesheet.png",
   "columns": 8,
   "rows": 11,
-  "cellWidth": 192,
-  "cellHeight": 208,
+  "cellWidth": 384,
+  "cellHeight": 416,
+  "displayWidth": 192,
+  "displayHeight": 208,
   "neutralFrame": { "row": 0, "column": 6 },
   "animations": {
     "Idle": {
       "loop": true,
       "frames": [
-        { "row": 0, "column": 0, "durationMs": 280 },
-        { "row": 0, "column": 1, "durationMs": 110 },
-        { "row": 0, "column": 2, "durationMs": 110 },
-        { "row": 0, "column": 3, "durationMs": 140 },
-        { "row": 0, "column": 4, "durationMs": 140 },
-        { "row": 0, "column": 5, "durationMs": 320 }
+        { "row": 0, "column": 0, "durationMs": 620 },
+        { "row": 0, "column": 4, "durationMs": 520 },
+        { "row": 0, "column": 5, "durationMs": 620 }
+      ]
+    },
+    "Blink": {
+      "loop": false,
+      "frames": [
+        { "row": 0, "column": 1, "durationMs": 75 },
+        { "row": 0, "column": 2, "durationMs": 95 },
+        { "row": 0, "column": 3, "durationMs": 80 }
       ]
     },
     "RunRight": {
@@ -148,8 +155,6 @@
     }
   },
   "lookDirections": [
-    { "angleDeg": 0.0,   "row": 9,  "column": 0 },
-    { "angleDeg": 22.5,  "row": 9,  "column": 1 },
     { "angleDeg": 45.0,  "row": 9,  "column": 2 },
     { "angleDeg": 67.5,  "row": 9,  "column": 3 },
     { "angleDeg": 90.0,  "row": 9,  "column": 4 },
@@ -162,7 +167,6 @@
     { "angleDeg": 247.5, "row": 10, "column": 3 },
     { "angleDeg": 270.0, "row": 10, "column": 4 },
     { "angleDeg": 292.5, "row": 10, "column": 5 },
-    { "angleDeg": 315.0, "row": 10, "column": 6 },
-    { "angleDeg": 337.5, "row": 10, "column": 7 }
+    { "angleDeg": 315.0, "row": 10, "column": 6 }
   ]
 }

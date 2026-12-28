@@ -6,6 +6,7 @@ namespace AnimaDesk.Core.Models;
 public enum PetActionState
 {
     Idle,
+    Blink,
     RunRight,
     RunLeft,
     Wave,

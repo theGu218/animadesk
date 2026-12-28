@@ -24,6 +24,10 @@ public sealed class CharacterManifest
     public int Rows { get; set; } = 11;
     public int CellWidth { get; set; } = 192;
     public int CellHeight { get; set; } = 208;
+
+    /// <summary>屏幕上的逻辑基准宽高（与高清素材像素 CellWidth/CellHeight 解耦，实现超采样高清渲染）。</summary>
+    public int DisplayWidth { get; set; } = 192;
+    public int DisplayHeight { get; set; } = 208;
     public SpriteFrameSpec NeutralFrame { get; set; } = new() { Row = 0, Column = 6, DurationMs = 200 };
     public Dictionary<PetActionState, SpriteAnimationSpec> Animations { get; set; } = new();
     public List<LookDirectionSpec> LookDirections { get; set; } = new();
@@ -53,6 +57,8 @@ public sealed class CharacterManifest
             throw new InvalidDataException("角色清单缺少 id。");
         if (Columns <= 0 || Rows <= 0 || CellWidth <= 0 || CellHeight <= 0)
             throw new InvalidDataException("精灵图行列与单元格尺寸必须为正整数。");
+        if (DisplayWidth <= 0 || DisplayHeight <= 0)
+            throw new InvalidDataException("角色逻辑基准显示宽高必须为正整数。");
         if (!Animations.TryGetValue(PetActionState.Idle, out var idle) || idle.Frames.Count == 0)
             throw new InvalidDataException("角色清单必须包含非空的 Idle 动画。");
 
