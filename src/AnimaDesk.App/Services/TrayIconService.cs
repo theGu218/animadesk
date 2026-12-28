@@ -5,7 +5,7 @@ using Forms = System.Windows.Forms;
 namespace AnimaDesk.App.Services;
 
 /// <summary>
-/// 右下角系统托盘服务：提供隐藏恢复、取消鼠标穿透、模式与缩放切换及退出入口。
+/// 右下角系统托盘服务：提供隐藏恢复、睡眠控制、允许乱飞/停窗开关、取消鼠标穿透、模式与缩放切换及退出入口。
 /// 退出时彻底释放 NotifyIcon 与 Icon 资源，防止托盘残留死图标。
 /// </summary>
 internal sealed class TrayIconService : IDisposable
@@ -16,9 +16,11 @@ internal sealed class TrayIconService : IDisposable
     private bool _disposed;
 
     private readonly Forms.ToolStripMenuItem _showHideItem;
+    private readonly Forms.ToolStripMenuItem _sleepItem;
     private readonly Forms.ToolStripMenuItem _livelyItem;
     private readonly Forms.ToolStripMenuItem _quietItem;
     private readonly Forms.ToolStripMenuItem _perchItem;
+    private readonly Forms.ToolStripMenuItem _randomFlightItem;
     private readonly Forms.ToolStripMenuItem _gazeItem;
     private readonly Forms.ToolStripMenuItem _clickThroughItem;
     private readonly Forms.ToolStripMenuItem _scaleSmallItem;
@@ -26,8 +28,10 @@ internal sealed class TrayIconService : IDisposable
     private readonly Forms.ToolStripMenuItem _scaleLargeItem;
 
     public event Action? ToggleVisibilityRequested;
+    public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
     public event Action<bool>? WindowPerchToggled;
+    public event Action<bool>? RandomFlightToggled;
     public event Action<bool>? GazeFollowToggled;
     public event Action<bool>? ClickThroughToggled;
     public event Action<double>? ScaleSelected;
@@ -40,12 +44,16 @@ internal sealed class TrayIconService : IDisposable
         _menu = new Forms.ContextMenuStrip();
 
         _showHideItem = new Forms.ToolStripMenuItem("隐藏桌宠", null, (_, _) => ToggleVisibilityRequested?.Invoke());
+        _sleepItem = new Forms.ToolStripMenuItem("哄她睡觉", null, (_, _) => ToggleSleepRequested?.Invoke());
 
         _livelyItem = new Forms.ToolStripMenuItem("活泼自由模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Lively));
         _quietItem = new Forms.ToolStripMenuItem("安静陪伴模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Quiet));
 
         _perchItem = new Forms.ToolStripMenuItem("允许停在窗口上沿") { CheckOnClick = true };
         _perchItem.Click += (_, _) => WindowPerchToggled?.Invoke(_perchItem.Checked);
+
+        _randomFlightItem = new Forms.ToolStripMenuItem("允许自主乱飞") { CheckOnClick = true };
+        _randomFlightItem.Click += (_, _) => RandomFlightToggled?.Invoke(_randomFlightItem.Checked);
 
         _gazeItem = new Forms.ToolStripMenuItem("眼神跟随鼠标") { CheckOnClick = true };
         _gazeItem.Click += (_, _) => GazeFollowToggled?.Invoke(_gazeItem.Checked);
@@ -64,11 +72,13 @@ internal sealed class TrayIconService : IDisposable
 
         _menu.Items.AddRange([
             _showHideItem,
+            _sleepItem,
             new Forms.ToolStripSeparator(),
             _livelyItem,
             _quietItem,
             new Forms.ToolStripSeparator(),
             _perchItem,
+            _randomFlightItem,
             _gazeItem,
             _clickThroughItem,
             scaleMenu,
@@ -99,17 +109,19 @@ internal sealed class TrayIconService : IDisposable
     }
 
     /// <summary>
-    /// 同步托盘菜单勾选状态与可见文字。
+    /// 同步托盘菜单勾选状态与可见/睡眠文字。
     /// </summary>
-    public void SyncState(PetSettings settings, bool isPetVisible)
+    public void SyncState(PetSettings settings, bool isPetVisible, bool isSleeping)
     {
         if (_disposed)
             return;
 
         _showHideItem.Text = isPetVisible ? "隐藏桌宠" : "显示桌宠";
+        _sleepItem.Text = isSleeping ? "叫醒她" : "哄她睡觉";
         _livelyItem.Checked = settings.Mode == CompanionMode.Lively;
         _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
         _perchItem.Checked = settings.WindowPerchEnabled;
+        _randomFlightItem.Checked = settings.AllowRandomFlight;
         _gazeItem.Checked = settings.GazeFollowEnabled;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 

@@ -25,11 +25,20 @@ public partial class MainWindow : Window
     private const double GazeIdleTimeoutMs = 2800.0;
     private const double CaptureIntervalMs = 120.0;
     private const double DragSmoothingMs = 55.0;
+    // 为旋转 ±14°、漂浮 ±6px 与落地 Q 弹留出透明安全画框，确保龙角/尾巴永不被裁切，同时底部贴地不飘脚。
+    private const double FramePadHorizontalDip = 26.0;
+    private const double FramePadTopDip = 22.0;
 
-    private static readonly PetActionState[] ClickReactions =
+    private static readonly PetActionState[] HeadPatReactions =
     [
         PetActionState.Wave,
+        PetActionState.WaitConfirm
+    ];
+
+    private static readonly PetActionState[] BodyPokeReactions =
+    [
         PetActionState.Jump,
+        PetActionState.Wave,
         PetActionState.WaitConfirm
     ];
 
@@ -40,6 +49,7 @@ public partial class MainWindow : Window
     private readonly SpriteTimelinePlayer _player;
     private readonly GazeTracker _gazeTracker;
     private readonly IdleBlinkController _blinkController = new();
+    private readonly MotionFeelEngine _motionFeel = new();
     private readonly TrayIconService _trayService;
     private readonly DispatcherTimer _tickTimer;
     private readonly Stopwatch _stopwatch = new();
@@ -53,18 +63,21 @@ public partial class MainWindow : Window
     private bool _dpiChanged;
 
     private readonly ContextMenu _contextMenu;
+    private readonly MenuItem _menuSleep;
     private readonly MenuItem _menuLively;
     private readonly MenuItem _menuQuiet;
     private readonly MenuItem _menuPerch;
+    private readonly MenuItem _menuRandomFlight;
     private readonly MenuItem _menuGaze;
     private readonly MenuItem _menuClickThrough;
     private readonly MenuItem _menuScaleSmall;
     private readonly MenuItem _menuScaleMedium;
     private readonly MenuItem _menuScaleLarge;
 
-    private GridCoord? _lastRenderedCoord;
+    private SpriteFrameRef? _lastRenderedFrame;
     private bool _isPointerDown;
     private bool _isDragging;
+    private bool _pointerDownOnHead;
     private WpfPoint _dragStartPhysical;
     private WpfPoint _grabOffsetDip;
     private WpfPoint _lastDragCursor;
@@ -109,15 +122,17 @@ public partial class MainWindow : Window
         ApplyScale(_settings.Scale, anchorBottomCenter: false);
 
         // 初始化极简右键菜单
-        (_contextMenu, _menuLively, _menuQuiet, _menuPerch, _menuGaze, _menuClickThrough,
-            _menuScaleSmall, _menuScaleMedium, _menuScaleLarge) = BuildContextMenu();
+        (_contextMenu, _menuSleep, _menuLively, _menuQuiet, _menuPerch, _menuRandomFlight, _menuGaze,
+            _menuClickThrough, _menuScaleSmall, _menuScaleMedium, _menuScaleLarge) = BuildContextMenu();
 
         // 初始化系统托盘（使用小白龙正面头像）
         var trayIcon = _slicer.CreateTrayIcon(_manifest.NeutralFrame.ToCoord());
         _trayService = new TrayIconService($"AnimaDesk - {_manifest.Name}", trayIcon);
         _trayService.ToggleVisibilityRequested += () => Dispatcher.Invoke(ToggleVisibility);
+        _trayService.ToggleSleepRequested += () => Dispatcher.Invoke(ToggleSleep);
         _trayService.ModeChanged += mode => Dispatcher.Invoke(() => SetCompanionMode(mode));
         _trayService.WindowPerchToggled += enabled => Dispatcher.Invoke(() => SetWindowPerch(enabled));
+        _trayService.RandomFlightToggled += enabled => Dispatcher.Invoke(() => SetRandomFlight(enabled));
         _trayService.GazeFollowToggled += enabled => Dispatcher.Invoke(() => SetGazeFollow(enabled));
         _trayService.ClickThroughToggled += enabled => Dispatcher.Invoke(() => SetClickThrough(enabled));
         _trayService.ScaleSelected += scale => Dispatcher.Invoke(() => ChangeScaleAndSave(scale));
@@ -130,14 +145,14 @@ public partial class MainWindow : Window
         Closed += (_, _) => RequestExit();
         IsVisibleChanged += OnVisibilityChanged;
 
-        // 60Hz 主渲染与视线追踪循环
+        // 60Hz 主渲染、微动与行为循环
         _tickTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
         _tickTimer.Tick += OnTick;
 
-        RenderCoord(_player.CurrentFrame);
+        RenderFrame(_player.CurrentFrameRef);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -205,6 +220,8 @@ public partial class MainWindow : Window
             _tickTimer.Stop();
             _stopwatch.Stop();
             ResetIdleEffects();
+            _motionFeel.Reset();
+            ApplyMotionTransform(new MotionTransform(0, 0, 1, 1, 0));
             if (SpriteImage.IsMouseCaptured)
                 SpriteImage.ReleaseMouseCapture();
         }
@@ -225,7 +242,7 @@ public partial class MainWindow : Window
         var primary = System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.FromHandle(_selfHwnd);
         var workArea = primary.WorkingArea;
         var rect = ReadPhysicalBounds();
-        Win32WindowHelper.MovePhysical(this, workArea.Right - rect.Width - 80 * scale,
+        Win32WindowHelper.MovePhysical(this, workArea.Right - rect.Width - 60 * scale,
             workArea.Bottom - rect.Height * AutonomousPetBrain.FootRatio);
     }
 
@@ -260,27 +277,49 @@ public partial class MainWindow : Window
         if (_dpiChanged)
             SyncPhysicalSize();
 
-        var step = _brain.Step(deltaMs, _lastWorld, _settings.Mode, _settings.WindowPerchEnabled);
+        var prevPhase = _brain.Phase;
+        var step = _brain.Step(
+            deltaMs,
+            _lastWorld,
+            _settings.Mode,
+            _settings.WindowPerchEnabled,
+            _settings.AllowRandomFlight,
+            _slicer.AvailableAnimations);
+
+        if (prevPhase == PetBehaviorPhase.Sleep && step.Phase != PetBehaviorPhase.Sleep)
+            SyncMenus();
+
         MoveIfNeeded(step.Left, step.Top);
+
         if (step.RequestedAnimation.HasValue)
-            _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
-        else if (step.Phase == PetBehaviorPhase.Fall && _player.CurrentState == PetActionState.DragHover)
-            _player.Play(PetActionState.Idle);
-        else if (_player.CurrentState != PetActionState.DragHover &&
-                 step.Phase is PetBehaviorPhase.WingCatch or PetBehaviorPhase.Dragged or PetBehaviorPhase.Fly)
         {
-            // 短暂收翅下落后，接住、重新抓起和主动飞行都可能复用上次的扑翅指令。
+            _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
+        }
+        else if (step.Phase == PetBehaviorPhase.Fall &&
+                 _player.CurrentState is PetActionState.DragHover or PetActionState.Fly)
+        {
+            _player.Play(PetActionState.Idle);
+        }
+        else if (step.Phase is PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly &&
+                 _player.CurrentState is not (PetActionState.Fly or PetActionState.DragHover))
+        {
+            _player.Play(PetActionState.Fly);
+        }
+        else if (step.Phase == PetBehaviorPhase.Dragged && _player.CurrentState != PetActionState.DragHover)
+        {
             _player.Play(PetActionState.DragHover);
         }
 
-        var frameToRender = _player.Advance(deltaMs);
+        _player.Advance(deltaMs);
+        var frameToRender = _player.CurrentFrameRef;
+
         bool idle = !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;
         bool isLooking = false;
         if (step.AllowGaze && _settings.GazeFollowEnabled && idle)
         {
             isLooking = TryComputeGaze(deltaMs, out var gazeFrame);
             if (isLooking)
-                frameToRender = gazeFrame;
+                frameToRender = new SpriteFrameRef(null, gazeFrame.Row, gazeFrame.Column);
         }
         else
         {
@@ -292,10 +331,24 @@ public partial class MainWindow : Window
             _manifest.Animations.ContainsKey(PetActionState.Blink))
         {
             _player.Play(PetActionState.Blink);
-            frameToRender = _player.CurrentFrame;
+            frameToRender = _player.CurrentFrameRef;
         }
 
-        RenderCoord(frameToRender);
+        // 驱动二阶弹簧生命感微动（呼吸、碎步、飞行前倾、拖拽钟摆、落地 Q 弹）。
+        var motion = _motionFeel.Update(deltaMs, step.Phase, step.VelocityX, step.VelocityY, step.JustLanded);
+        ApplyMotionTransform(motion);
+
+        RenderFrame(frameToRender);
+    }
+
+    private void ApplyMotionTransform(MotionTransform xf)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        MotionScale.ScaleX = xf.ScaleX;
+        MotionScale.ScaleY = xf.ScaleY;
+        MotionRotate.Angle = xf.RotationDeg;
+        MotionTranslate.X = xf.OffsetX / dpi.DpiScaleX;
+        MotionTranslate.Y = xf.OffsetY / dpi.DpiScaleY;
     }
 
     private bool TryComputeGaze(double deltaMs, out GridCoord gazeFrame)
@@ -329,7 +382,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        // 以实际排版后的图像为准，包含居中、底部对齐和像素取整产生的偏移。
+        // 以实际排版后的图像为准，不受窗口透明缓冲留白影响。
         var eyeCenterDip = new WpfPoint(SpriteImage.ActualWidth * 0.5, SpriteImage.ActualHeight * 0.38);
         var eyeCenterPhys = SpriteImage.PointToScreen(eyeCenterDip);
 
@@ -344,15 +397,15 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private void RenderCoord(GridCoord coord)
+    private void RenderFrame(SpriteFrameRef frameRef)
     {
-        if (_lastRenderedCoord == coord)
+        if (_lastRenderedFrame == frameRef)
             return;
-        _lastRenderedCoord = coord;
-        SpriteImage.Source = _slicer.GetFrame(coord);
+        _lastRenderedFrame = frameRef;
+        SpriteImage.Source = _slicer.GetFrame(frameRef);
     }
 
-    #region 鼠标交互（点击回应 / 拖拽悬空 / Ctrl+滚轮缩放 / 右键菜单）
+    #region 鼠标交互（摸头与戳身 / 叫醒 / 拖拽悬空 / Ctrl+滚轮缩放 / 右键菜单）
 
     private void SpriteImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -360,6 +413,9 @@ public partial class MainWindow : Window
             !Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y) ||
             !SpriteImage.CaptureMouse())
             return;
+
+        var localPt = e.GetPosition(SpriteImage);
+        _pointerDownOnHead = SpriteImage.ActualHeight > 0 && (localPt.Y / SpriteImage.ActualHeight) < 0.48;
 
         _isPointerDown = true;
         _isDragging = false;
@@ -386,6 +442,7 @@ public partial class MainWindow : Window
             ResetIdleEffects();
             var rect = ReadPhysicalBounds();
             _brain.BeginDrag(rect.Left, rect.Top);
+            SyncMenus();
             Cursor = WpfCursors.SizeAll;
         }
 
@@ -432,6 +489,7 @@ public partial class MainWindow : Window
     {
         // 释放捕获会同步触发丢失捕获事件，先保存并清空拖拽状态。
         bool wasDragging = _isDragging;
+        bool wasHeadPat = _pointerDownOnHead;
         _isPointerDown = false;
         _isDragging = false;
         if (SpriteImage.IsMouseCaptured)
@@ -448,10 +506,22 @@ public partial class MainWindow : Window
             MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
             SavePosition();
         }
-        else if (allowClick)
+        else if (allowClick && _brain is not null)
         {
-            // 轻点互动：随机播一个可爱动作（挥手 / 开心跳 / 歪头看你）
-            var reaction = ClickReactions[_rng.Next(ClickReactions.Length)];
+            _motionFeel.TriggerPatBounce();
+
+            // 睡着时点一下温柔叫醒，不再强行跳来跳去。
+            if (_brain.Phase == PetBehaviorPhase.Sleep)
+            {
+                _brain.WakeUp();
+                PlayInteraction(PetActionState.Wave);
+                SyncMenus();
+                return;
+            }
+
+            // 区分摸头（上半身）与戳身体（下半身）的轻快回应。
+            var pool = wasHeadPat ? HeadPatReactions : BodyPokeReactions;
+            var reaction = pool[_rng.Next(pool.Length)];
             PlayInteraction(reaction);
         }
     }
@@ -482,9 +552,12 @@ public partial class MainWindow : Window
 
     #region 极简右键菜单与状态同步
 
-    private (ContextMenu, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem) BuildContextMenu()
+    private (ContextMenu, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem) BuildContextMenu()
     {
         var menu = new ContextMenu();
+
+        var sleep = new MenuItem { Header = "哄她睡觉" };
+        sleep.Click += (_, _) => ToggleSleep();
 
         var lively = new MenuItem { Header = "活泼自由模式", IsCheckable = true };
         lively.Click += (_, _) => SetCompanionMode(CompanionMode.Lively);
@@ -494,6 +567,9 @@ public partial class MainWindow : Window
 
         var perch = new MenuItem { Header = "允许停在窗口上沿", IsCheckable = true };
         perch.Click += (_, _) => SetWindowPerch(perch.IsChecked);
+
+        var randomFlight = new MenuItem { Header = "允许自主乱飞", IsCheckable = true };
+        randomFlight.Click += (_, _) => SetRandomFlight(randomFlight.IsChecked);
 
         var gaze = new MenuItem { Header = "眼神跟随鼠标", IsCheckable = true };
         gaze.Click += (_, _) => SetGazeFollow(gaze.IsChecked);
@@ -519,7 +595,13 @@ public partial class MainWindow : Window
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
         actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
         actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
-        var fly = new MenuItem { Header = "扑翅飞去别处" };
+        if (_slicer.AvailableAnimations.Contains(PetActionState.SitDangle))
+            actionRoot.Items.Add(MakeActionItem("坐着晃腿", PetActionState.SitDangle));
+        if (_slicer.AvailableAnimations.Contains(PetActionState.ReadBook))
+            actionRoot.Items.Add(MakeActionItem("捧书看书", PetActionState.ReadBook));
+        if (_slicer.AvailableAnimations.Contains(PetActionState.Coding))
+            actionRoot.Items.Add(MakeActionItem("认真写代码", PetActionState.Coding));
+        var fly = new MenuItem { Header = "展翅飞去别处" };
         fly.Click += (_, _) => FlyElsewhere();
         actionRoot.Items.Add(fly);
         actionRoot.Items.Add(new Separator());
@@ -534,10 +616,13 @@ public partial class MainWindow : Window
         var exit = new MenuItem { Header = "退出 AnimaDesk" };
         exit.Click += (_, _) => RequestExit();
 
+        menu.Items.Add(sleep);
+        menu.Items.Add(new Separator());
         menu.Items.Add(lively);
         menu.Items.Add(quiet);
         menu.Items.Add(new Separator());
         menu.Items.Add(perch);
+        menu.Items.Add(randomFlight);
         menu.Items.Add(gaze);
         menu.Items.Add(clickThrough);
         menu.Items.Add(scaleRoot);
@@ -547,7 +632,7 @@ public partial class MainWindow : Window
         menu.Items.Add(hide);
         menu.Items.Add(exit);
 
-        return (menu, lively, quiet, perch, gaze, clickThrough, sSmall, sMid, sLarge);
+        return (menu, sleep, lively, quiet, perch, randomFlight, gaze, clickThrough, sSmall, sMid, sLarge);
     }
 
     private void ResetIdleEffects()
@@ -561,15 +646,36 @@ public partial class MainWindow : Window
     {
         ResetIdleEffects();
         _brain?.NotifyOneShotStarted(state);
-        // 新动作由下一帧统一切换，连续点播相同动作时才需主动重播。
         if (_brain?.Phase == PetBehaviorPhase.Emote && _player.CurrentState == state)
             _player.Play(state, restartIfSame: true);
+    }
+
+    private void ToggleSleep()
+    {
+        if (_brain is null || _isDragging)
+            return;
+
+        ResetIdleEffects();
+        if (_brain.Phase == PetBehaviorPhase.Sleep)
+        {
+            _brain.WakeUp();
+            _motionFeel.TriggerPatBounce();
+            PlayInteraction(PetActionState.Wave);
+        }
+        else
+        {
+            _brain.EnterSleep();
+        }
+        SyncMenus();
     }
 
     private void FlyElsewhere()
     {
         if (_brain is null || _isDragging)
             return;
+
+        if (_brain.Phase == PetBehaviorPhase.Sleep)
+            _brain.WakeUp();
 
         CaptureWorld();
         var body = _brain.Body;
@@ -584,6 +690,7 @@ public partial class MainWindow : Window
                     continue;
                 ResetIdleEffects();
                 _brain.ForceFlyTo(surface, (surface.Left + surface.Right) / 2);
+                SyncMenus();
                 return;
             }
 
@@ -593,7 +700,6 @@ public partial class MainWindow : Window
                 otherFloor ??= surface;
         }
 
-        // 单屏且没有可用窗口时，飞到本屏另一侧，仍可预览飞行。
         if ((otherFloor ?? localFloor) is PerchSurface floor)
         {
             double center = (floor.Left + floor.Right) / 2;
@@ -601,21 +707,34 @@ public partial class MainWindow : Window
                 center += body.CenterX < center ? floor.Width / 4 : -floor.Width / 4;
             ResetIdleEffects();
             _brain.ForceFlyTo(floor, center);
+            SyncMenus();
         }
     }
 
     private MenuItem MakeActionItem(string header, PetActionState state)
     {
         var item = new MenuItem { Header = header };
-        item.Click += (_, _) => PlayInteraction(state);
+        item.Click += (_, _) =>
+        {
+            if (_brain?.Phase == PetBehaviorPhase.Sleep)
+            {
+                _brain.WakeUp();
+                SyncMenus();
+            }
+            _motionFeel.TriggerPatBounce();
+            PlayInteraction(state);
+        };
         return item;
     }
 
     private void SyncMenus()
     {
+        bool sleeping = _brain?.Phase == PetBehaviorPhase.Sleep;
+        _menuSleep.Header = sleeping ? "叫醒她" : "哄她睡觉";
         _menuLively.IsChecked = _settings.Mode == CompanionMode.Lively;
         _menuQuiet.IsChecked = _settings.Mode == CompanionMode.Quiet;
         _menuPerch.IsChecked = _settings.WindowPerchEnabled;
+        _menuRandomFlight.IsChecked = _settings.AllowRandomFlight;
         _menuGaze.IsChecked = _settings.GazeFollowEnabled;
         _menuClickThrough.IsChecked = _settings.ClickThroughEnabled;
 
@@ -623,7 +742,7 @@ public partial class MainWindow : Window
         _menuScaleMedium.IsChecked = Math.Abs(_settings.Scale - 1.0) < 0.05;
         _menuScaleLarge.IsChecked = Math.Abs(_settings.Scale - 1.35) < 0.05;
 
-        _trayService.SyncState(_settings, IsVisible);
+        _trayService.SyncState(_settings, IsVisible, sleeping);
     }
 
     private void SetCompanionMode(CompanionMode mode)
@@ -636,6 +755,13 @@ public partial class MainWindow : Window
     private void SetWindowPerch(bool enabled)
     {
         _settings.WindowPerchEnabled = enabled;
+        SaveSettingsSafe();
+        SyncMenus();
+    }
+
+    private void SetRandomFlight(bool enabled)
+    {
+        _settings.AllowRandomFlight = enabled;
         SaveSettingsSafe();
         SyncMenus();
     }
@@ -674,9 +800,14 @@ public partial class MainWindow : Window
 
     private void ApplyScale(double scale, bool anchorBottomCenter)
     {
-        // 保留小数逻辑尺寸，由布局系统按当前屏幕的物理像素取整。
-        Width = _manifest.DisplayWidth * scale;
-        Height = _manifest.DisplayHeight * scale;
+        double spriteW = _manifest.DisplayWidth * scale;
+        double spriteH = _manifest.DisplayHeight * scale;
+        SpriteImage.Width = spriteW;
+        SpriteImage.Height = spriteH;
+
+        // 窗口四周加轻巧透明安全边（底部为 0 保证脚底贴合），防止微动倾斜与 Q 弹被窗边裁切。
+        Width = spriteW + FramePadHorizontalDip * 2.0 * scale;
+        Height = spriteH + FramePadTopDip * scale;
 
         if (anchorBottomCenter && _brain is not null)
             SyncPhysicalSize();
@@ -685,7 +816,6 @@ public partial class MainWindow : Window
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
-        // 等系统应用跨屏后的新窗口尺寸，再按真实像素重新对齐。
         _dpiChanged = true;
     }
 
@@ -761,11 +891,9 @@ public partial class MainWindow : Window
 
     private void RequestExit()
     {
-        if (_cleanedUp)
-            return;
-
         CleanupBeforeExit();
-        WpfApp.Current?.Shutdown();
+        if (WpfApp.Current is not null)
+            WpfApp.Current.Shutdown();
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -775,8 +903,8 @@ public partial class MainWindow : Window
 
         // 防止 Alt+F4 销毁唯一窗口后托盘无法再次恢复：改为隐藏到托盘
         e.Cancel = true;
-        if (IsVisible)
-            ToggleVisibility();
+        SavePosition();
+        Hide();
     }
 
     public void CleanupBeforeExit()
@@ -785,11 +913,9 @@ public partial class MainWindow : Window
             return;
         _cleanedUp = true;
 
-        _tickTimer.Stop();
-        _tickTimer.Tick -= OnTick;
-        _stopwatch.Stop();
         try
         {
+            _tickTimer.Stop();
             _contextMenu.IsOpen = false;
             if (SpriteImage.IsMouseCaptured)
                 SpriteImage.ReleaseMouseCapture();

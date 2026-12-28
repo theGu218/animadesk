@@ -10,17 +10,23 @@ using AnimaDesk.Core.Models;
 namespace AnimaDesk.App.Rendering;
 
 /// <summary>
-/// 精灵图无损切片缓存：启动时一次性把整张 PNG 按网格切成 Freeze 后的 CroppedBitmap，
-/// 渲染切帧零 IO、零 GC 抖动，完整保留 8x11 原画清晰度。
+/// 精灵图无损切片缓存：启动时一次性把主图集及所有已就绪的外挂动作条带（animations/*.png）
+/// 按网格切成 Freeze 后的 CroppedBitmap，渲染切帧零 IO、零 GC 抖动，完整保留 2x 原画清晰度。
 /// </summary>
 internal sealed class SpritesheetSlicer
 {
-    private readonly BitmapSource[,] _cells;
+    private readonly BitmapSource[,] _mainCells;
+    private readonly Dictionary<string, BitmapSource[,]> _externalSheets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly GridCoord _neutralCoord;
+    private readonly HashSet<PetActionState> _availableAnimations = new();
 
     public int Rows { get; }
     public int Columns { get; }
     public int CellWidth { get; }
     public int CellHeight { get; }
+
+    /// <summary>当前素材真实存在并成功加载的动作集合（供大脑按需解锁新动作）。</summary>
+    public IReadOnlySet<PetActionState> AvailableAnimations => _availableAnimations;
 
     public SpritesheetSlicer(string imagePath, CharacterManifest manifest)
     {
@@ -31,44 +37,111 @@ internal sealed class SpritesheetSlicer
         Columns = manifest.Columns;
         CellWidth = manifest.CellWidth;
         CellHeight = manifest.CellHeight;
+        _neutralCoord = manifest.NeutralFrame.ToCoord();
 
+        _mainCells = SliceBitmap(imagePath, Rows, Columns, CellWidth, CellHeight);
+
+        string characterDir = Path.GetFullPath(Path.GetDirectoryName(imagePath) ?? AppContext.BaseDirectory);
+        foreach (var (state, anim) in manifest.Animations)
+        {
+            if (string.IsNullOrWhiteSpace(anim.Sheet))
+            {
+                _availableAnimations.Add(state);
+                continue;
+            }
+
+            if (TryLoadExternalSheet(characterDir, anim, manifest))
+                _availableAnimations.Add(state);
+        }
+    }
+
+    private bool TryLoadExternalSheet(string characterDir, SpriteAnimationSpec anim, CharacterManifest manifest)
+    {
+        string sheetKey = anim.Sheet!.Trim();
+        if (_externalSheets.ContainsKey(sheetKey))
+            return true;
+
+        string normalizedRoot = characterDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                + Path.DirectorySeparatorChar;
+        string fullPath = Path.GetFullPath(Path.Combine(characterDir, sheetKey));
+        // 防路径穿越：外挂动作图必须严格位于当前角色目录内。
+        if (!fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!File.Exists(fullPath))
+            return false;
+
+        int rows = anim.Rows ?? (anim.Frames.Max(f => f.Row) + 1);
+        int cols = anim.Columns ?? (anim.Frames.Max(f => f.Column) + 1);
+        int cellW = anim.CellWidth ?? manifest.CellWidth;
+        int cellH = anim.CellHeight ?? manifest.CellHeight;
+
+        try
+        {
+            _externalSheets[sheetKey] = SliceBitmap(fullPath, rows, cols, cellW, cellH);
+            return true;
+        }
+        catch
+        {
+            // 单个外挂动作图损坏或尺寸未对齐时不拖垮主桌宠启动，仅跳过该扩展动作。
+            return false;
+        }
+    }
+
+    private static BitmapSource[,] SliceBitmap(string filePath, int rows, int columns, int cellWidth, int cellHeight)
+    {
         // BitmapCacheOption.OnLoad 保证读入内存后立即释放文件句柄，方便后续热替换素材。
         var fullBitmap = new BitmapImage();
         fullBitmap.BeginInit();
         fullBitmap.CacheOption = BitmapCacheOption.OnLoad;
-        fullBitmap.UriSource = new Uri(Path.GetFullPath(imagePath), UriKind.Absolute);
+        fullBitmap.UriSource = new Uri(Path.GetFullPath(filePath), UriKind.Absolute);
         fullBitmap.EndInit();
         fullBitmap.Freeze();
 
-        long expectedW = (long)Columns * CellWidth;
-        long expectedH = (long)Rows * CellHeight;
+        long expectedW = (long)columns * cellWidth;
+        long expectedH = (long)rows * cellHeight;
         if (fullBitmap.PixelWidth < expectedW || fullBitmap.PixelHeight < expectedH)
         {
             throw new InvalidDataException(
                 $"精灵图实际尺寸 ({fullBitmap.PixelWidth}x{fullBitmap.PixelHeight}) 小于清单声明 ({expectedW}x{expectedH})。");
         }
 
-        _cells = new BitmapSource[Rows, Columns];
-        for (int r = 0; r < Rows; r++)
+        var cells = new BitmapSource[rows, columns];
+        for (int r = 0; r < rows; r++)
         {
-            for (int c = 0; c < Columns; c++)
+            for (int c = 0; c < columns; c++)
             {
-                var rect = new Int32Rect(c * CellWidth, r * CellHeight, CellWidth, CellHeight);
+                var rect = new Int32Rect(c * cellWidth, r * cellHeight, cellWidth, cellHeight);
                 var cropped = new CroppedBitmap(fullBitmap, rect);
                 cropped.Freeze();
-                _cells[r, c] = cropped;
+                cells[r, c] = cropped;
             }
         }
+
+        return cells;
     }
 
-    /// <summary>
-    /// 按网格坐标读取已冻结的无损单帧位图。
-    /// </summary>
+    /// <summary>按主图集网格坐标读取已冻结的无损单帧位图。</summary>
     public BitmapSource GetFrame(GridCoord coord)
     {
         int r = Math.Clamp(coord.Row, 0, Rows - 1);
         int c = Math.Clamp(coord.Column, 0, Columns - 1);
-        return _cells[r, c];
+        return _mainCells[r, c];
+    }
+
+    /// <summary>按帧引用（支持主图集与外挂动作条带）读取无损单帧位图。</summary>
+    public BitmapSource GetFrame(SpriteFrameRef frameRef)
+    {
+        if (string.IsNullOrWhiteSpace(frameRef.Sheet))
+            return GetFrame(frameRef.Coord);
+
+        if (_externalSheets.TryGetValue(frameRef.Sheet.Trim(), out var cells))
+        {
+            int r = Math.Clamp(frameRef.Row, 0, cells.GetLength(0) - 1);
+            int c = Math.Clamp(frameRef.Column, 0, cells.GetLength(1) - 1);
+            return cells[r, c];
+        }
+
+        return GetFrame(_neutralCoord);
     }
 
     /// <summary>
@@ -78,7 +151,6 @@ internal sealed class SpritesheetSlicer
     {
         var source = GetFrame(coord);
 
-        // 先通过 PngBitmapEncoder 转入内存流，再高质量缩放到 32x32 GDI Bitmap
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(source));
         using var ms = new MemoryStream();
@@ -94,7 +166,6 @@ internal sealed class SpritesheetSlicer
             g.SmoothingMode = SmoothingMode.HighQuality;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            // 略微聚焦上半身（头与龙角），托盘里更醒目可爱
             int cropSize = Math.Min(srcBmp.Width, srcBmp.Height);
             int cropX = (srcBmp.Width - cropSize) / 2;
             int cropY = 0;

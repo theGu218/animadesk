@@ -17,11 +17,20 @@
                RenderOptions.BitmapScalingMode="HighQuality"
                HorizontalAlignment="Center"
                VerticalAlignment="Bottom"
+               RenderTransformOrigin="0.5,0.965"
                MouseLeftButtonDown="SpriteImage_MouseLeftButtonDown"
                MouseMove="SpriteImage_MouseMove"
                MouseLeftButtonUp="SpriteImage_MouseLeftButtonUp"
                LostMouseCapture="SpriteImage_LostMouseCapture"
                MouseRightButtonUp="SpriteImage_MouseRightButtonUp"
-               MouseWheel="SpriteImage_MouseWheel" />
+               MouseWheel="SpriteImage_MouseWheel">
+            <Image.RenderTransform>
+                <TransformGroup>
+                    <ScaleTransform x:Name="MotionScale" ScaleX="1" ScaleY="1" />
+                    <RotateTransform x:Name="MotionRotate" Angle="0" />
+                    <TranslateTransform x:Name="MotionTranslate" X="0" Y="0" />
+                </TransformGroup>
+            </Image.RenderTransform>
+        </Image>
     </Grid>
 </Window>
