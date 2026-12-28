@@ -72,16 +72,24 @@ internal sealed class TrayIconService : IDisposable
             exitItem
         ]);
 
-        _notifyIcon = new Forms.NotifyIcon
+        _notifyIcon = new Forms.NotifyIcon();
+        try
         {
-            Text = tooltip.Length > 63 ? tooltip[..63] : tooltip,
-            Icon = _ownedIcon,
-            ContextMenuStrip = _menu,
-            Visible = true
-        };
-
-        // 左键双击托盘图标：显示或恢复置顶
-        _notifyIcon.DoubleClick += (_, _) => ToggleVisibilityRequested?.Invoke();
+            _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
+            _notifyIcon.Icon = _ownedIcon;
+            _notifyIcon.ContextMenuStrip = _menu;
+            _notifyIcon.MouseDoubleClick += (_, e) =>
+            {
+                if (e.Button == Forms.MouseButtons.Left)
+                    ToggleVisibilityRequested?.Invoke();
+            };
+            _notifyIcon.Visible = true;
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -109,9 +117,14 @@ internal sealed class TrayIconService : IDisposable
             return;
         _disposed = true;
 
-        _notifyIcon.Visible = false;
-        _notifyIcon.Dispose();
-        _menu.Dispose();
-        _ownedIcon.Dispose();
+        try
+        {
+            _notifyIcon.Dispose();
+        }
+        finally
+        {
+            _menu.Dispose();
+            _ownedIcon.Dispose();
+        }
     }
 }

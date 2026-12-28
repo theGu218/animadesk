@@ -1,7 +1,9 @@
 using System.IO;
+using System.Threading;
 using System.Windows;
 using AnimaDesk.Core.Logic;
 using AnimaDesk.Core.Models;
+using Forms = System.Windows.Forms;
 using WpfApp = System.Windows.Application;
 using WpfMessageBox = System.Windows.MessageBox;
 
@@ -9,9 +11,14 @@ namespace AnimaDesk.App;
 
 public partial class App : WpfApp
 {
-    private SettingsStore? _settingsStore;
-    private PetSettings? _settings;
+    private Mutex? _instanceMutex;
     private MainWindow? _mainWindow;
+
+    static App()
+    {
+        // 在创建任何窗口或托盘句柄之前，让两套界面使用同一套逐屏缩放规则。
+        Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -19,15 +26,23 @@ public partial class App : WpfApp
 
         try
         {
-            _settingsStore = new SettingsStore();
-            _settings = _settingsStore.Load();
+            // 仅用命名对象的存续期标记当前会话已有实例，无需等待或释放线程所有权。
+            _instanceMutex = new Mutex(false, @"Local\AnimaDesk.App", out bool firstInstance);
+            if (!firstInstance)
+            {
+                Shutdown();
+                return;
+            }
+
+            var settingsStore = new SettingsStore();
+            var settings = settingsStore.Load();
 
             var characterDir = ResolveCharacterDirectory("gpt-dragon");
             var manifestPath = Path.Combine(characterDir, "character.json");
             var manifest = CharacterManifest.LoadFromFile(manifestPath);
             var spritesheetPath = Path.Combine(characterDir, manifest.Spritesheet);
 
-            _mainWindow = new MainWindow(manifest, spritesheetPath, _settings, _settingsStore);
+            _mainWindow = new MainWindow(manifest, spritesheetPath, settings, settingsStore);
             MainWindow = _mainWindow;
             _mainWindow.Show();
         }
@@ -44,8 +59,15 @@ public partial class App : WpfApp
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _mainWindow?.CleanupBeforeExit();
-        base.OnExit(e);
+        try
+        {
+            _mainWindow?.CleanupBeforeExit();
+        }
+        finally
+        {
+            _instanceMutex?.Dispose();
+            base.OnExit(e);
+        }
     }
 
     /// <summary>

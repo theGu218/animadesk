@@ -21,8 +21,7 @@ namespace AnimaDesk.App;
 public partial class MainWindow : Window
 {
     private const double DragThresholdPx = 5.0;
-    private const double GazeMaxDistancePx = 1800.0;
-    private const double GazeIdleTimeoutMs = 4500.0;
+    private const double GazeIdleTimeoutMs = 2800.0;
 
     private static readonly PetActionState[] ClickReactions =
     [
@@ -37,9 +36,10 @@ public partial class MainWindow : Window
     private readonly SpritesheetSlicer _slicer;
     private readonly SpriteTimelinePlayer _player;
     private readonly GazeTracker _gazeTracker;
+    private readonly IdleBlinkController _blinkController = new();
     private readonly TrayIconService _trayService;
     private readonly DispatcherTimer _tickTimer;
-    private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+    private readonly Stopwatch _stopwatch = new();
     private readonly Random _rng = new();
 
     private readonly ContextMenu _contextMenu;
@@ -55,14 +55,12 @@ public partial class MainWindow : Window
     private GridCoord? _lastRenderedCoord;
     private bool _isPointerDown;
     private bool _isDragging;
-    private WpfPoint _dragStartScreenDip;
-    private double _dragStartWindowLeft;
-    private double _dragStartWindowTop;
+    private WpfPoint _dragStartPhysical;
+    private WpfPoint _grabOffsetDip;
     private int _lastCursorPhysX;
     private int _lastCursorPhysY;
     private double _cursorStillMs;
     private bool _cursorInitialized;
-    private bool _isExiting;
     private bool _cleanedUp;
 
     public MainWindow(
@@ -82,10 +80,12 @@ public partial class MainWindow : Window
         _gazeTracker = new GazeTracker(
             _manifest.LookDirections,
             _manifest.NeutralFrame.ToCoord(),
-            deadzoneRadius: 30.0,
-            maxLookDistance: GazeMaxDistancePx,
-            hysteresisDeg: 6.0,
-            minHoldMs: 45.0);
+            deadzoneRadius: 36.0,
+            maxLookDistance: 540.0,
+            hysteresisDeg: 8.0,
+            minHoldMs: 130.0,
+            maxStepPerUpdate: 1,
+            topDeadConeHalfDeg: 22.0);
 
         Title = $"AnimaDesk - {_manifest.Name}";
         ApplyScale(_settings.Scale, anchorBottomCenter: false);
@@ -108,6 +108,8 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closing += OnWindowClosing;
+        Closed += (_, _) => RequestExit();
+        IsVisibleChanged += OnVisibilityChanged;
 
         // 60Hz 主渲染与视线追踪循环
         _tickTimer = new DispatcherTimer(DispatcherPriority.Render)
@@ -117,7 +119,6 @@ public partial class MainWindow : Window
         _tickTimer.Tick += OnTick;
 
         RenderCoord(_player.CurrentFrame);
-        SyncMenus();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -129,38 +130,59 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         RestoreOrPlaceInitialPosition();
-        _stopwatch.Restart();
-        _tickTimer.Start();
+    }
+
+    private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_cleanedUp)
+            return;
+
+        if (IsVisible)
+        {
+            _stopwatch.Restart();
+            _tickTimer.Start();
+        }
+        else
+        {
+            _tickTimer.Stop();
+            _stopwatch.Stop();
+            _gazeTracker.Reset();
+            _blinkController.Reset();
+            _cursorInitialized = false;
+            if (SpriteImage.IsMouseCaptured)
+                SpriteImage.ReleaseMouseCapture();
+        }
+        SyncMenus();
     }
 
     private void RestoreOrPlaceInitialPosition()
     {
+        double scale = Win32WindowHelper.SystemScale;
+        if (_settings.LastLeft is double left && _settings.LastTop is double top &&
+            IsReasonablyVisibleOnVirtualScreen(left * scale, top * scale))
+        {
+            Win32WindowHelper.MovePhysical(this, left * scale, top * scale);
+            return;
+        }
+
+        // 首次启动或原显示器已断开时，回到主屏右下角。
         var workArea = SystemParameters.WorkArea;
-        if (_settings.LastLeft.HasValue && _settings.LastTop.HasValue &&
-            IsReasonablyVisibleOnVirtualScreen(_settings.LastLeft.Value, _settings.LastTop.Value))
-        {
-            Left = _settings.LastLeft.Value;
-            Top = _settings.LastTop.Value;
-        }
-        else
-        {
-            // 首次启动默认放在主屏右下角舒适位置
-            Left = workArea.Right - Width - 80;
-            Top = workArea.Bottom - Height - 16;
-        }
+        Win32WindowHelper.MovePhysical(this, (workArea.Right - Width - 80) * scale,
+            (workArea.Bottom - Height - 16) * scale);
     }
 
     private bool IsReasonablyVisibleOnVirtualScreen(double left, double top)
     {
-        double vLeft = SystemParameters.VirtualScreenLeft;
-        double vTop = SystemParameters.VirtualScreenTop;
-        double vRight = vLeft + SystemParameters.VirtualScreenWidth;
-        double vBottom = vTop + SystemParameters.VirtualScreenHeight;
-
-        return left + Width > vLeft + 24 &&
-               left < vRight - 24 &&
-               top + Height > vTop + 24 &&
-               top < vBottom - 24;
+        // 不规则排列的双屏之间可能有空洞，逐屏检查实际工作区。
+        var dpi = VisualTreeHelper.GetDpi(this);
+        foreach (var screen in System.Windows.Forms.Screen.AllScreens)
+        {
+            var area = screen.WorkingArea;
+            if (left + Width * dpi.DpiScaleX > area.Left + 24 && left < area.Right - 24 &&
+                top + Height * dpi.DpiScaleY > area.Top + 24 && top < area.Bottom - 24)
+                return true;
+        }
+        return false;
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -171,23 +193,28 @@ public partial class MainWindow : Window
         if (deltaMs > 250.0)
             deltaMs = 250.0;
 
-        var animFrame = _player.Advance(deltaMs);
-        var frameToRender = animFrame;
-
-        // 仅在普通待机状态、未拖动且开启眼神跟随时，尝试 16 方向实时看鼠标
-        bool canGaze = _settings.GazeFollowEnabled &&
-                       !_isDragging &&
-                       _player.CurrentState == PetActionState.Idle &&
-                       !_player.IsPlayingOneShot &&
-                       IsVisible;
-
-        if (canGaze && TryComputeGaze(deltaMs, out var gazeFrame))
+        var frameToRender = _player.Advance(deltaMs);
+        bool idle = IsVisible && !_isDragging && !_player.IsPlayingOneShot &&
+                    _player.CurrentState == PetActionState.Idle;
+        bool isLooking = false;
+        if (idle && _settings.GazeFollowEnabled)
         {
-            frameToRender = gazeFrame;
+            isLooking = TryComputeGaze(deltaMs, out var gazeFrame);
+            if (isLooking)
+                frameToRender = gazeFrame;
         }
-        else if (!canGaze)
+        else
         {
             _gazeTracker.Reset();
+        }
+
+        // 眨眼动画期间也要推进连眨间隔，注视时不抢占视线帧。
+        bool canBlink = idle && !isLooking;
+        if (_blinkController.Tick(deltaMs, canBlink) &&
+            _manifest.Animations.ContainsKey(PetActionState.Blink))
+        {
+            _player.Play(PetActionState.Blink);
+            frameToRender = _player.CurrentFrame;
         }
 
         RenderCoord(frameToRender);
@@ -224,9 +251,9 @@ public partial class MainWindow : Window
             return false;
         }
 
-        // 用 PointToScreen 获取小白龙眼部中心在统一物理屏幕坐标系下的精准位置（100% 兼容双屏与 150% DPI）
-        var eyeCenterDip = new WpfPoint(Width * 0.5, Height * 0.38);
-        var eyeCenterPhys = PointToScreen(eyeCenterDip);
+        // 以实际排版后的图像为准，包含居中、底部对齐和像素取整产生的偏移。
+        var eyeCenterDip = new WpfPoint(SpriteImage.ActualWidth * 0.5, SpriteImage.ActualHeight * 0.38);
+        var eyeCenterPhys = SpriteImage.PointToScreen(eyeCenterDip);
 
         double dx = curX - eyeCenterPhys.X;
         double dy = curY - eyeCenterPhys.Y;
@@ -251,39 +278,40 @@ public partial class MainWindow : Window
 
     private void SpriteImage_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_settings.ClickThroughEnabled)
+        if (_settings.ClickThroughEnabled ||
+            !Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y) ||
+            !SpriteImage.CaptureMouse())
             return;
 
         _isPointerDown = true;
         _isDragging = false;
-        _dragStartScreenDip = GetCurrentCursorDip();
-        _dragStartWindowLeft = Left;
-        _dragStartWindowTop = Top;
-        SpriteImage.CaptureMouse();
+        _dragStartPhysical = new WpfPoint(x, y);
+        _grabOffsetDip = PointFromScreen(_dragStartPhysical);
         e.Handled = true;
     }
 
     private void SpriteImage_MouseMove(object sender, WpfMouseEventArgs e)
     {
-        if (!_isPointerDown || e.LeftButton != MouseButtonState.Pressed)
+        if (!_isPointerDown || e.LeftButton != MouseButtonState.Pressed ||
+            !Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y))
             return;
 
-        var nowDip = GetCurrentCursorDip();
-        double dx = nowDip.X - _dragStartScreenDip.X;
-        double dy = nowDip.Y - _dragStartScreenDip.Y;
+        double dx = x - _dragStartPhysical.X;
+        double dy = y - _dragStartPhysical.Y;
 
         if (!_isDragging && Math.Sqrt(dx * dx + dy * dy) >= DragThresholdPx)
         {
             _isDragging = true;
-            _gazeTracker.Reset();
-            _player.Play(PetActionState.DragHover, restartIfSame: true);
+            PlayInteraction(PetActionState.DragHover);
             Cursor = WpfCursors.SizeAll;
         }
 
         if (_isDragging)
         {
-            Left = _dragStartWindowLeft + dx;
-            Top = _dragStartWindowTop + dy;
+            // 只缩放窗口内的抓取偏移，屏幕坐标始终使用物理像素。
+            var dpi = VisualTreeHelper.GetDpi(this);
+            Win32WindowHelper.MovePhysical(this, x - _grabOffsetDip.X * dpi.DpiScaleX,
+                y - _grabOffsetDip.Y * dpi.DpiScaleY);
         }
 
         e.Handled = true;
@@ -294,42 +322,36 @@ public partial class MainWindow : Window
         if (!_isPointerDown)
             return;
 
-        _isPointerDown = false;
-        if (SpriteImage.IsMouseCaptured)
-            SpriteImage.ReleaseMouseCapture();
-        Cursor = WpfCursors.Arrow;
-
-        if (_isDragging)
-        {
-            _isDragging = false;
-            _player.Play(PetActionState.Idle, restartIfSame: true);
-            SavePosition();
-        }
-        else
-        {
-            // 轻点互动：随机播一个可爱动作（挥手 / 开心跳 / 歪头看你）
-            var reaction = ClickReactions[_rng.Next(ClickReactions.Length)];
-            _gazeTracker.Reset();
-            _player.Play(reaction, restartIfSame: true);
-        }
-
+        EndPointerInteraction(allowClick: true);
         e.Handled = true;
     }
 
     private void SpriteImage_LostMouseCapture(object sender, WpfMouseEventArgs e)
     {
-        if (!_isPointerDown && !_isDragging)
-            return;
+        if (_isPointerDown)
+            EndPointerInteraction(allowClick: false);
+    }
 
+    private void EndPointerInteraction(bool allowClick)
+    {
+        // 释放捕获会同步触发丢失捕获事件，先保存并清空拖拽状态。
         bool wasDragging = _isDragging;
         _isPointerDown = false;
         _isDragging = false;
+        if (SpriteImage.IsMouseCaptured)
+            SpriteImage.ReleaseMouseCapture();
         Cursor = WpfCursors.Arrow;
 
         if (wasDragging)
         {
             _player.Play(PetActionState.Idle, restartIfSame: true);
             SavePosition();
+        }
+        else if (allowClick)
+        {
+            // 轻点互动：随机播一个可爱动作（挥手 / 开心跳 / 歪头看你）
+            var reaction = ClickReactions[_rng.Next(ClickReactions.Length)];
+            PlayInteraction(reaction);
         }
     }
 
@@ -346,28 +368,13 @@ public partial class MainWindow : Window
 
     private void SpriteImage_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (_settings.ClickThroughEnabled)
+        if (_settings.ClickThroughEnabled || _isPointerDown)
             return;
 
         SyncMenus();
         _contextMenu.PlacementTarget = SpriteImage;
         _contextMenu.IsOpen = true;
         e.Handled = true;
-    }
-
-    private WpfPoint GetCurrentCursorDip()
-    {
-        if (!Win32WindowHelper.TryGetCursorPhysicalPosition(out int px, out int py))
-            return new WpfPoint(Left, Top);
-
-        var source = PresentationSource.FromVisual(this);
-        if (source?.CompositionTarget is not null)
-        {
-            var m = source.CompositionTarget.TransformFromDevice;
-            return m.Transform(new WpfPoint(px, py));
-        }
-
-        return new WpfPoint(px, py);
     }
 
     #endregion
@@ -439,14 +446,17 @@ public partial class MainWindow : Window
         return (menu, lively, quiet, perch, gaze, clickThrough, sSmall, sMid, sLarge);
     }
 
+    private void PlayInteraction(PetActionState state)
+    {
+        _blinkController.Reset();
+        _gazeTracker.Reset();
+        _player.Play(state, restartIfSame: true);
+    }
+
     private MenuItem MakeActionItem(string header, PetActionState state)
     {
         var item = new MenuItem { Header = header };
-        item.Click += (_, _) =>
-        {
-            _gazeTracker.Reset();
-            _player.Play(state, restartIfSame: true);
-        };
+        item.Click += (_, _) => PlayInteraction(state);
         return item;
     }
 
@@ -500,7 +510,10 @@ public partial class MainWindow : Window
     {
         double clamped = Math.Clamp(newScale, PetSettings.MinScale, PetSettings.MaxScale);
         if (Math.Abs(clamped - _settings.Scale) < 0.001)
+        {
+            SyncMenus();
             return;
+        }
 
         _settings.Scale = clamped;
         ApplyScale(clamped, anchorBottomCenter: true);
@@ -510,25 +523,18 @@ public partial class MainWindow : Window
 
     private void ApplyScale(double scale, bool anchorBottomCenter)
     {
-        double oldWidth = Width;
-        double oldHeight = Height;
+        bool canAnchor = anchorBottomCenter && PresentationSource.FromVisual(this) is not null;
+        var bottomCenter = canAnchor ? PointToScreen(new WpfPoint(Width / 2, Height)) : default;
 
-        double newWidth = Math.Round(_manifest.CellWidth * scale);
-        double newHeight = Math.Round(_manifest.CellHeight * scale);
+        // 保留小数逻辑尺寸，由布局系统按当前屏幕的物理像素取整。
+        Width = _manifest.DisplayWidth * scale;
+        Height = _manifest.DisplayHeight * scale;
 
-        if (anchorBottomCenter && !double.IsNaN(oldWidth) && !double.IsNaN(oldHeight))
+        if (canAnchor)
         {
-            double bottomCenterX = Left + oldWidth / 2.0;
-            double bottomY = Top + oldHeight;
-            Width = newWidth;
-            Height = newHeight;
-            Left = bottomCenterX - newWidth / 2.0;
-            Top = bottomY - newHeight;
-        }
-        else
-        {
-            Width = newWidth;
-            Height = newHeight;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            Win32WindowHelper.MovePhysical(this, bottomCenter.X - Width * dpi.DpiScaleX / 2,
+                bottomCenter.Y - Height * dpi.DpiScaleY);
         }
     }
 
@@ -543,9 +549,7 @@ public partial class MainWindow : Window
         {
             Show();
             Topmost = true;
-            _stopwatch.Restart();
         }
-        SyncMenus();
     }
 
     private void OpenChatGpt()
@@ -566,10 +570,12 @@ public partial class MainWindow : Window
 
     private void SavePosition()
     {
-        if (!double.IsNaN(Left) && !double.IsNaN(Top))
+        if (IsLoaded && PresentationSource.FromVisual(this) is not null)
         {
-            _settings.LastLeft = Left;
-            _settings.LastTop = Top;
+            var position = PointToScreen(new WpfPoint());
+            double scale = Win32WindowHelper.SystemScale;
+            _settings.LastLeft = position.X / scale;
+            _settings.LastTop = position.Y / scale;
         }
         SaveSettingsSafe();
     }
@@ -588,21 +594,22 @@ public partial class MainWindow : Window
 
     private void RequestExit()
     {
-        _isExiting = true;
+        if (_cleanedUp)
+            return;
+
         CleanupBeforeExit();
-        WpfApp.Current.Shutdown();
+        WpfApp.Current?.Shutdown();
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_isExiting)
+        if (_cleanedUp)
             return;
 
         // 防止 Alt+F4 销毁唯一窗口后托盘无法再次恢复：改为隐藏到托盘
         e.Cancel = true;
-        SavePosition();
-        Hide();
-        SyncMenus();
+        if (IsVisible)
+            ToggleVisibility();
     }
 
     public void CleanupBeforeExit()
@@ -612,8 +619,19 @@ public partial class MainWindow : Window
         _cleanedUp = true;
 
         _tickTimer.Stop();
-        SavePosition();
-        _trayService.Dispose();
+        _tickTimer.Tick -= OnTick;
+        _stopwatch.Stop();
+        try
+        {
+            _contextMenu.IsOpen = false;
+            if (SpriteImage.IsMouseCaptured)
+                SpriteImage.ReleaseMouseCapture();
+            SavePosition();
+        }
+        finally
+        {
+            _trayService.Dispose();
+        }
     }
 
     #endregion

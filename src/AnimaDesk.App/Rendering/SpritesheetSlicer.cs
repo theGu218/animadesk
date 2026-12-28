@@ -40,8 +40,8 @@ internal sealed class SpritesheetSlicer
         fullBitmap.EndInit();
         fullBitmap.Freeze();
 
-        int expectedW = Columns * CellWidth;
-        int expectedH = Rows * CellHeight;
+        long expectedW = (long)Columns * CellWidth;
+        long expectedH = (long)Rows * CellHeight;
         if (fullBitmap.PixelWidth < expectedW || fullBitmap.PixelHeight < expectedH)
         {
             throw new InvalidDataException(
