@@ -1,0 +1,117 @@
+using System.Drawing;
+using AnimaDesk.Core.Models;
+using Forms = System.Windows.Forms;
+
+namespace AnimaDesk.App.Services;
+
+/// <summary>
+/// 右下角系统托盘服务：提供隐藏恢复、取消鼠标穿透、模式与缩放切换及退出入口。
+/// 退出时彻底释放 NotifyIcon 与 Icon 资源，防止托盘残留死图标。
+/// </summary>
+internal sealed class TrayIconService : IDisposable
+{
+    private readonly Forms.NotifyIcon _notifyIcon;
+    private readonly Forms.ContextMenuStrip _menu;
+    private readonly Icon _ownedIcon;
+    private bool _disposed;
+
+    private readonly Forms.ToolStripMenuItem _showHideItem;
+    private readonly Forms.ToolStripMenuItem _livelyItem;
+    private readonly Forms.ToolStripMenuItem _quietItem;
+    private readonly Forms.ToolStripMenuItem _gazeItem;
+    private readonly Forms.ToolStripMenuItem _clickThroughItem;
+    private readonly Forms.ToolStripMenuItem _scaleSmallItem;
+    private readonly Forms.ToolStripMenuItem _scaleMediumItem;
+    private readonly Forms.ToolStripMenuItem _scaleLargeItem;
+
+    public event Action? ToggleVisibilityRequested;
+    public event Action<CompanionMode>? ModeChanged;
+    public event Action<bool>? GazeFollowToggled;
+    public event Action<bool>? ClickThroughToggled;
+    public event Action<double>? ScaleSelected;
+    public event Action? OpenChatRequested;
+    public event Action? ExitRequested;
+
+    public TrayIconService(string tooltip, Icon ownedIcon)
+    {
+        _ownedIcon = ownedIcon;
+        _menu = new Forms.ContextMenuStrip();
+
+        _showHideItem = new Forms.ToolStripMenuItem("隐藏桌宠", null, (_, _) => ToggleVisibilityRequested?.Invoke());
+
+        _livelyItem = new Forms.ToolStripMenuItem("活泼自由模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Lively));
+        _quietItem = new Forms.ToolStripMenuItem("安静陪伴模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Quiet));
+
+        _gazeItem = new Forms.ToolStripMenuItem("眼神跟随鼠标") { CheckOnClick = true };
+        _gazeItem.Click += (_, _) => GazeFollowToggled?.Invoke(_gazeItem.Checked);
+
+        _clickThroughItem = new Forms.ToolStripMenuItem("鼠标穿透（防误触）") { CheckOnClick = true };
+        _clickThroughItem.Click += (_, _) => ClickThroughToggled?.Invoke(_clickThroughItem.Checked);
+
+        var scaleMenu = new Forms.ToolStripMenuItem("调整大小");
+        _scaleSmallItem = new Forms.ToolStripMenuItem("小 (75%)", null, (_, _) => ScaleSelected?.Invoke(0.75));
+        _scaleMediumItem = new Forms.ToolStripMenuItem("中 (100%)", null, (_, _) => ScaleSelected?.Invoke(1.0));
+        _scaleLargeItem = new Forms.ToolStripMenuItem("大 (135%)", null, (_, _) => ScaleSelected?.Invoke(1.35));
+        scaleMenu.DropDownItems.AddRange([_scaleSmallItem, _scaleMediumItem, _scaleLargeItem]);
+
+        var openChatItem = new Forms.ToolStripMenuItem("打开 ChatGPT", null, (_, _) => OpenChatRequested?.Invoke());
+        var exitItem = new Forms.ToolStripMenuItem("退出 AnimaDesk", null, (_, _) => ExitRequested?.Invoke());
+
+        _menu.Items.AddRange([
+            _showHideItem,
+            new Forms.ToolStripSeparator(),
+            _livelyItem,
+            _quietItem,
+            new Forms.ToolStripSeparator(),
+            _gazeItem,
+            _clickThroughItem,
+            scaleMenu,
+            new Forms.ToolStripSeparator(),
+            openChatItem,
+            new Forms.ToolStripSeparator(),
+            exitItem
+        ]);
+
+        _notifyIcon = new Forms.NotifyIcon
+        {
+            Text = tooltip.Length > 63 ? tooltip[..63] : tooltip,
+            Icon = _ownedIcon,
+            ContextMenuStrip = _menu,
+            Visible = true
+        };
+
+        // 左键双击托盘图标：显示或恢复置顶
+        _notifyIcon.DoubleClick += (_, _) => ToggleVisibilityRequested?.Invoke();
+    }
+
+    /// <summary>
+    /// 同步托盘菜单勾选状态与可见文字。
+    /// </summary>
+    public void SyncState(PetSettings settings, bool isPetVisible)
+    {
+        if (_disposed)
+            return;
+
+        _showHideItem.Text = isPetVisible ? "隐藏桌宠" : "显示桌宠";
+        _livelyItem.Checked = settings.Mode == CompanionMode.Lively;
+        _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
+        _gazeItem.Checked = settings.GazeFollowEnabled;
+        _clickThroughItem.Checked = settings.ClickThroughEnabled;
+
+        _scaleSmallItem.Checked = Math.Abs(settings.Scale - 0.75) < 0.05;
+        _scaleMediumItem.Checked = Math.Abs(settings.Scale - 1.0) < 0.05;
+        _scaleLargeItem.Checked = Math.Abs(settings.Scale - 1.35) < 0.05;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+
+        _notifyIcon.Visible = false;
+        _notifyIcon.Dispose();
+        _menu.Dispose();
+        _ownedIcon.Dispose();
+    }
+}

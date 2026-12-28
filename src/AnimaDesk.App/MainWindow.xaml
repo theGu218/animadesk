@@ -1,0 +1,26 @@
+<Window x:Class="AnimaDesk.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AnimaDesk - GPT小姐"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        SizeToContent="Manual"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Image x:Name="SpriteImage"
+               Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Bottom"
+               MouseLeftButtonDown="SpriteImage_MouseLeftButtonDown"
+               MouseMove="SpriteImage_MouseMove"
+               MouseLeftButtonUp="SpriteImage_MouseLeftButtonUp"
+               MouseRightButtonUp="SpriteImage_MouseRightButtonUp"
+               MouseWheel="SpriteImage_MouseWheel" />
+    </Grid>
+</Window>
