@@ -21,7 +21,7 @@ namespace AnimaDesk.App;
 public partial class MainWindow : Window
 {
     private const double DragThresholdPx = 5.0;
-    private const double GazeMaxDistancePx = 950.0;
+    private const double GazeMaxDistancePx = 1800.0;
     private const double GazeIdleTimeoutMs = 4500.0;
 
     private static readonly PetActionState[] ClickReactions =
@@ -62,6 +62,7 @@ public partial class MainWindow : Window
     private int _lastCursorPhysY;
     private double _cursorStillMs;
     private bool _cursorInitialized;
+    private bool _isExiting;
     private bool _cleanedUp;
 
     public MainWindow(
@@ -106,6 +107,7 @@ public partial class MainWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        Closing += OnWindowClosing;
 
         // 60Hz 主渲染与视线追踪循环
         _tickTimer = new DispatcherTimer(DispatcherPriority.Render)
@@ -312,6 +314,23 @@ public partial class MainWindow : Window
         }
 
         e.Handled = true;
+    }
+
+    private void SpriteImage_LostMouseCapture(object sender, WpfMouseEventArgs e)
+    {
+        if (!_isPointerDown && !_isDragging)
+            return;
+
+        bool wasDragging = _isDragging;
+        _isPointerDown = false;
+        _isDragging = false;
+        Cursor = WpfCursors.Arrow;
+
+        if (wasDragging)
+        {
+            _player.Play(PetActionState.Idle, restartIfSame: true);
+            SavePosition();
+        }
     }
 
     private void SpriteImage_MouseWheel(object sender, MouseWheelEventArgs e)
@@ -569,8 +588,21 @@ public partial class MainWindow : Window
 
     private void RequestExit()
     {
+        _isExiting = true;
         CleanupBeforeExit();
         WpfApp.Current.Shutdown();
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_isExiting)
+            return;
+
+        // 防止 Alt+F4 销毁唯一窗口后托盘无法再次恢复：改为隐藏到托盘
+        e.Cancel = true;
+        SavePosition();
+        Hide();
+        SyncMenus();
     }
 
     public void CleanupBeforeExit()

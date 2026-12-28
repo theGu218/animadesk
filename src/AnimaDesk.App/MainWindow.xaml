@@ -11,7 +11,7 @@
         SizeToContent="Manual"
         SnapsToDevicePixels="True"
         UseLayoutRounding="True">
-    <Grid x:Name="RootGrid" Background="Transparent">
+    <Grid x:Name="RootGrid" Background="{x:Null}">
         <Image x:Name="SpriteImage"
                Stretch="Uniform"
                RenderOptions.BitmapScalingMode="HighQuality"
@@ -20,6 +20,7 @@
                MouseLeftButtonDown="SpriteImage_MouseLeftButtonDown"
                MouseMove="SpriteImage_MouseMove"
                MouseLeftButtonUp="SpriteImage_MouseLeftButtonUp"
+               LostMouseCapture="SpriteImage_LostMouseCapture"
                MouseRightButtonUp="SpriteImage_MouseRightButtonUp"
                MouseWheel="SpriteImage_MouseWheel" />
     </Grid>
