@@ -28,6 +28,7 @@ public static class Program
         RunGazeTests(manifest);
         RunPlayerTests(manifest);
         RunSettingsTests();
+        RunBrainTests();
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -973,5 +974,463 @@ public static class Program
         {
             try { Directory.Delete(root, recursive: true); } catch { /* 清理失败不影响测试结果 */ }
         }
+    }
+
+    // ---------- AutonomousPetBrain 测试 ----------
+
+    // 单屏世界：一块任务栏地面 + 一个可见窗口上沿。
+    private static WorldSnapshot MakeSingleWorld(out PerchSurface floor, out PerchSurface window)
+    {
+        floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1040);
+        window = new PerchSurface(100, SurfaceKind.WindowTop, 400, 900, 500);
+        return new WorldSnapshot(
+            new[] { new ScreenRect(0, 0, 1920, 1040) },
+            new[] { floor, window });
+    }
+
+    private static AutonomousPetBrain NewBrain(Random? random = null)
+        => new(100, 100, 192, 208, random);
+
+    // 用 ForceFlyTo 把桌宠稳稳落到指定平台（落定后回 Idle 并绑定该平台）。
+    private static void LandOn(
+        AutonomousPetBrain brain, PerchSurface surface, WorldSnapshot world,
+        bool windowPerchEnabled, double centerX, CompanionMode mode = CompanionMode.Quiet)
+    {
+        brain.ForceFlyTo(surface, centerX);
+        for (int i = 0; i < 4000; i++)
+        {
+            brain.Step(16, world, mode, windowPerchEnabled);
+            if (brain.Phase == PetBehaviorPhase.Idle && brain.Body.PerchedSurfaceId == surface.SurfaceId)
+                return;
+        }
+        throw new Exception($"未能落到目标平台 {surface.SurfaceId}");
+    }
+
+    // 在近缝处落脚后推进 Lively，观察是否发生指定方向的跨屏散步；一旦飞走则放弃本轮。
+    private static bool WatchWalkCross(
+        AutonomousPetBrain brain, WorldSnapshot world, long fromId, long toId)
+    {
+        long? prev = brain.Body.PerchedSurfaceId;
+        for (int i = 0; i < 900; i++)
+        {
+            brain.Step(16, world, CompanionMode.Lively, true);
+            var now = brain.Body.PerchedSurfaceId;
+            if (brain.Phase == PetBehaviorPhase.Walk && prev == fromId && now == toId)
+                return true;
+            prev = now;
+            if (brain.Phase == PetBehaviorPhase.Fly)
+                return false;
+        }
+        return false;
+    }
+
+    private static void RunBrainTests()
+    {
+        Console.WriteLine("[AutonomousPetBrain]");
+
+        Run("落地对齐：脚底 FootY 精确等于平台 TopY（地面与窗口上沿）", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(1));
+            LandOn(b, floor, world, true, 700);
+            Eq(PetBehaviorPhase.Idle, b.Phase, "落地后阶段");
+            Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "落地绑定地面");
+            Near(floor.TopY, b.Body.FootY, 0.5, "地面脚底对齐");
+
+            var b2 = NewBrain(new Random(2));
+            LandOn(b2, window, world, true, 650);
+            Eq(window.SurfaceId, b2.Body.PerchedSurfaceId, "落地绑定窗口");
+            Near(window.TopY, b2.Body.FootY, 0.5, "窗口脚底对齐");
+            Near(window.TopY - 208 * AutonomousPetBrain.FootRatio, b2.Body.Top, 0.5, "窗口 Top 对齐");
+        });
+
+        Run("窗口跟随：停靠 WindowTop 时窗口平移 (dx,dy) 桌宠同步跟随", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(3));
+            LandOn(b, window, world, true, 650);
+            double beforeLeft = b.Body.Left, beforeTop = b.Body.Top;
+
+            const double dx = 60, dy = -40;
+            var movedWindow = new PerchSurface(window.SurfaceId, SurfaceKind.WindowTop,
+                window.Left + dx, window.Right + dx, window.TopY + dy);
+            var movedWorld = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor, movedWindow });
+
+            var r = b.Step(16, movedWorld, CompanionMode.Quiet, true);
+            Near(beforeLeft + dx, b.Body.Left, 0.5, "跟随水平位移");
+            Near(beforeTop + dy, b.Body.Top, 0.5, "跟随竖直位移");
+            Near(movedWindow.TopY, b.Body.FootY, 0.5, "跟随后脚底仍紧贴新 TopY");
+            Eq(window.SurfaceId, r.PerchedSurfaceId, "跟随不解除绑定");
+        });
+
+        Run("窗口消失自动扑翅接住：Fall -> WingCatch(DragHover) -> 稳落地面回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(4));
+            LandOn(b, window, world, true, 650);
+
+            var floorOnly = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor });
+
+            bool sawFall = false, sawWingCatch = false, wingRequestedHover = false;
+            double maxFoot = double.MinValue;
+            bool landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, floorOnly, CompanionMode.Quiet, true);
+                maxFoot = Math.Max(maxFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Fall) sawFall = true;
+                if (r.Phase == PetBehaviorPhase.WingCatch)
+                {
+                    sawWingCatch = true;
+                    if (r.RequestedAnimation == PetActionState.DragHover) wingRequestedHover = true;
+                }
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId)
+                {
+                    landed = true;
+                    break;
+                }
+            }
+            True(sawFall, "窗口消失应先解除停靠进入 Fall");
+            True(sawWingCatch, "持续下落应自动转入 WingCatch");
+            True(wingRequestedHover, "WingCatch 应请求 DragHover 展开龙翼");
+            True(landed, "最终应稳稳落到地面回 Idle");
+            Near(floor.TopY, b.Body.FootY, 0.5, "落地脚底对齐地面");
+            True(maxFoot <= floor.TopY + 0.5, $"绝不掉出地面（最大脚底 {maxFoot}）");
+        });
+
+        Run("关闭 windowPerchEnabled：停在窗口的桌宠立即离窗扑翅安全落到地面", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(5));
+            LandOn(b, window, world, true, 650);
+            Eq(window.SurfaceId, b.Body.PerchedSurfaceId, "前置停靠在窗口");
+
+            bool landedFloor = false;
+            double maxFoot = double.MinValue;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, false); // 开关关闭
+                maxFoot = Math.Max(maxFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId)
+                {
+                    landedFloor = true;
+                    break;
+                }
+            }
+            True(landedFloor, "关闭开关后应安全落到地面");
+            Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "最终绑定地面而非窗口");
+            Near(floor.TopY, b.Body.FootY, 0.5, "落地脚底对齐");
+            True(maxFoot <= floor.TopY + 0.5, "绝不掉出地面");
+        });
+
+        Run("拖拽与松手：BeginDrag->Dragged，高空 EndDrag->Fall->WingCatch 安全落地", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(6));
+            b.BeginDrag(300, 200);
+            Eq(PetBehaviorPhase.Dragged, b.Phase, "BeginDrag 进入 Dragged");
+            True(b.Body.PerchedSurfaceId is null, "拖拽清空平台绑定");
+            Near(0, b.Body.VelocityX, 1e-9, "拖拽清空水平速度");
+            Near(0, b.Body.VelocityY, 1e-9, "拖拽清空竖直速度");
+
+            // 松手点选在地面正上方且不在窗口水平范围内（中心 1500），确保一路落到地面。
+            b.UpdateDrag(1500 - 96, 100, 200, 0); // 高空，footY≈300 远离任何平台
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Fall, b.Phase, "高空松手进入 Fall");
+
+            double maxFoot = double.MinValue;
+            bool landed = false, sawFall = false, sawWingCatch = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                maxFoot = Math.Max(maxFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Fall) sawFall = true;
+                if (r.Phase == PetBehaviorPhase.WingCatch) sawWingCatch = true;
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId)
+                {
+                    landed = true;
+                    break;
+                }
+            }
+            True(sawFall, "高空松手应先经历 Fall");
+            True(sawWingCatch, "持续下落应自动扑翅转入 WingCatch");
+            True(landed, "高空甩手后应扑翅安全落到地面");
+            True(maxFoot <= floor.TopY + 0.5, "绝不掉出屏幕");
+            Near(floor.TopY, b.Body.FootY, 0.5, "落地脚底对齐");
+        });
+
+        Run("拖拽轻放：脚底贴近平台且速度不大时 EndDrag 直接吸附落台回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(7));
+            b.BeginDrag(400, 300);
+            double top = floor.TopY - 208 * AutonomousPetBrain.FootRatio; // 脚底恰在地面
+            b.UpdateDrag(500 - 96, top, 0, 0);
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Idle, b.Phase, "轻放直接回 Idle");
+            Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "轻放绑定地面");
+            Near(floor.TopY, b.Body.FootY, 0.5, "轻放脚底对齐");
+        });
+
+        Run("甩手速度柔和钳制到 |v|<=900 px/s", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain(new Random(8));
+            b.BeginDrag(300, 200);
+            b.UpdateDrag(300, 200, 5000, -9999);
+            Near(900, b.Body.VelocityX, 1e-9, "水平甩手速度上限");
+            Near(-900, b.Body.VelocityY, 1e-9, "竖直甩手下限");
+        });
+
+        Run("双屏无缝跨屏散步：左右互跨 x=2560 边界并更新 PerchedSurfaceId", () =>
+        {
+            var left = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 2560, 1400);
+            var right = new PerchSurface(-2, SurfaceKind.TaskbarFloor, 2560, 5120, 1400);
+            var world = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 2560, 1400), new ScreenRect(2560, 0, 5120, 1400) },
+                new[] { left, right });
+
+            var rng = new Random(20261228);
+            bool rightToLeft = false, leftToRight = false;
+            for (int round = 0; round < 80 && (!rightToLeft || !leftToRight); round++)
+            {
+                if (!rightToLeft)
+                {
+                    var b = new AutonomousPetBrain(100, 100, 192, 208, rng);
+                    LandOn(b, right, world, true, 2600, CompanionMode.Lively);
+                    rightToLeft = WatchWalkCross(b, world, right.SurfaceId, left.SurfaceId);
+                }
+                if (!leftToRight)
+                {
+                    var b = new AutonomousPetBrain(100, 100, 192, 208, rng);
+                    LandOn(b, left, world, true, 2520, CompanionMode.Lively);
+                    leftToRight = WatchWalkCross(b, world, left.SurfaceId, right.SurfaceId);
+                }
+            }
+            True(rightToLeft, "应能从右屏跨过 x=2560 无缝走到左屏");
+            True(leftToRight, "应能从左屏跨过 x=2560 无缝走到右屏（反之亦然）");
+        });
+
+        Run("主动扑翅飞行：ForceFlyTo 请求 DragHover、中段弧线抬升、精准落台回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(9));
+            LandOn(b, floor, world, true, 300);
+            double startFoot = b.Body.FootY;
+
+            b.ForceFlyTo(window, 650);
+            Eq(PetBehaviorPhase.Fly, b.Phase, "ForceFlyTo 进入 Fly");
+
+            bool sawHover = false;
+            double minFoot = double.MaxValue;
+            bool landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                if (r.RequestedAnimation == PetActionState.DragHover) sawHover = true;
+                if (r.Phase == PetBehaviorPhase.Fly)
+                    minFoot = Math.Min(minFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == window.SurfaceId)
+                {
+                    landed = true;
+                    break;
+                }
+            }
+            True(sawHover, "飞行应请求 DragHover");
+            True(landed, "应精准落到目标窗口回 Idle");
+            Near(window.TopY, b.Body.FootY, 0.5, "落台脚底对齐窗口 TopY");
+            double midLine = (startFoot + window.TopY) * 0.5;
+            True(minFoot < midLine - 20, $"中段应有弧线抬升（最低脚底 {minFoot} < 直线中点 {midLine} - 20）");
+        });
+
+        Run("飞行中途目标窗口消失：自动重选安全地面落脚，绝不悬空或崩溃", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(10));
+            LandOn(b, floor, world, true, 300);
+            b.ForceFlyTo(window, 650);
+
+            // 先飞一小段，再让目标窗口消失。
+            for (int i = 0; i < 20; i++)
+                b.Step(16, world, CompanionMode.Quiet, true);
+            var floorOnly = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor });
+
+            bool landed = false;
+            double maxFoot = double.MinValue;
+            for (int i = 0; i < 3000; i++)
+            {
+                var r = b.Step(16, floorOnly, CompanionMode.Quiet, true);
+                maxFoot = Math.Max(maxFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId)
+                {
+                    landed = true;
+                    break;
+                }
+            }
+            True(landed, "目标消失后应重选地面并稳稳落地，绝不悬空");
+            Near(floor.TopY, b.Body.FootY, 0.5, "重选落地脚底对齐");
+            True(maxFoot <= floor.TopY + 0.5, "绝不掉出地面");
+        });
+
+        Run("Quiet 模式长时段推进绝不触发 Walk 或 Fly", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(11));
+            LandOn(b, floor, world, true, 700);
+            for (int i = 0; i < 7500; i++) // 约 120 秒
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                True(r.Phase != PetBehaviorPhase.Walk && r.Phase != PetBehaviorPhase.Fly,
+                    $"Quiet 模式第 {i} 帧出现禁止阶段 {r.Phase}");
+            }
+        });
+
+        Run("Lively 模式长时段推进能触发 Walk / Emote / Fly", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(12));
+            LandOn(b, floor, world, true, 300, CompanionMode.Lively);
+            bool sawWalk = false, sawEmote = false, sawFly = false;
+            for (int i = 0; i < 12000 && !(sawWalk && sawEmote && sawFly); i++) // 约 192 秒
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true);
+                if (r.Phase == PetBehaviorPhase.Walk) sawWalk = true;
+                if (r.Phase == PetBehaviorPhase.Emote) sawEmote = true;
+                if (r.Phase == PetBehaviorPhase.Fly) sawFly = true;
+            }
+            True(sawWalk, "Lively 应触发 Walk");
+            True(sawEmote, "Lively 应触发 Emote");
+            True(sawFly, "Lively 应触发 Fly");
+        });
+
+        Run("从 Walk 切入 Quiet 立即平滑停步回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(13));
+            LandOn(b, floor, world, true, 300, CompanionMode.Lively);
+            bool walking = false;
+            for (int i = 0; i < 6000; i++)
+            {
+                b.Step(16, world, CompanionMode.Lively, true);
+                if (b.Phase == PetBehaviorPhase.Walk) { walking = true; break; }
+            }
+            True(walking, "前置应先触发一次 Walk");
+            var r = b.Step(16, world, CompanionMode.Quiet, true);
+            Eq(PetBehaviorPhase.Idle, r.Phase, "切 Quiet 后应立即停步回 Idle");
+        });
+
+        Run("非法 deltaMs（NaN/Infinity/0/负数）安全防御不漂移不崩溃", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(14));
+            LandOn(b, floor, world, true, 700);
+            double left = b.Body.Left, top = b.Body.Top;
+            var phase = b.Phase;
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, 0.0, -10.0 })
+            {
+                var r = b.Step(bad, world, CompanionMode.Lively, true);
+                Near(left, b.Body.Left, 1e-9, "非法增量不漂移 Left");
+                Near(top, b.Body.Top, 1e-9, "非法增量不漂移 Top");
+                Eq(phase, r.Phase, "非法增量不改变阶段");
+                True(r.RequestedAnimation is null, "非法增量不应请求动画");
+            }
+        });
+
+        Run("单帧步长钳制到 100ms：超大 deltaMs 不穿模", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(15));
+            LandOn(b, floor, world, true, 300, CompanionMode.Lively);
+            // 等到进入 Walk
+            bool walking = false;
+            for (int i = 0; i < 6000; i++)
+            {
+                b.Step(16, world, CompanionMode.Lively, true);
+                if (b.Phase == PetBehaviorPhase.Walk) { walking = true; break; }
+            }
+            True(walking, "前置应先触发一次 Walk");
+            double before = b.Body.CenterX;
+            b.Step(5000, world, CompanionMode.Lively, true); // 远超 100ms
+            double moved = Math.Abs(b.Body.CenterX - before);
+            True(moved <= 175 * 0.1 + 0.5, $"单帧位移 {moved} 应被钳制到约 17.5px 以内");
+        });
+
+        Run("AllowGaze/AllowBlink 仅在 Idle 为 true，其余阶段均为 false", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(16));
+            LandOn(b, floor, world, true, 700);
+            var idle = b.Step(16, world, CompanionMode.Quiet, true);
+            True(idle.AllowGaze && idle.AllowBlink, "Idle 应允许注视与眨眼");
+
+            b.BeginDrag(300, 200);
+            var dragged = b.Step(16, world, CompanionMode.Quiet, true);
+            True(!dragged.AllowGaze && !dragged.AllowBlink, "Dragged 禁止注视与眨眼");
+
+            b.UpdateDrag(400, 100, 0, 0);
+            b.EndDrag(world, true); // 高空 -> Fall
+            var fall = b.Step(16, world, CompanionMode.Quiet, true);
+            True(!fall.AllowGaze && !fall.AllowBlink, "Fall 禁止注视与眨眼");
+
+            var b2 = NewBrain(new Random(17));
+            LandOn(b2, floor, world, true, 300);
+            b2.ForceFlyTo(window, 650);
+            var fly = b2.Step(16, world, CompanionMode.Quiet, true);
+            True(!fly.AllowGaze && !fly.AllowBlink, "Fly 禁止注视与眨眼");
+        });
+
+        Run("RequestedAnimation 仅在切换时给出，持续同阶段不重复重启循环动画", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(18));
+            LandOn(b, floor, world, true, 700);
+            // 落定后持续 Idle：首帧可能请求 Idle，其后应不再重复请求。
+            b.Step(16, world, CompanionMode.Quiet, true);
+            for (int i = 0; i < 50; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                True(r.RequestedAnimation is null, $"持续 Idle 第 {i} 帧不应重复请求动画");
+                True(!r.RestartAnimation, "持续 Idle 不应要求重启动画");
+            }
+        });
+
+        Run("NotifyOneShotStarted/Completed：切入 Emote 播完回 Idle，危险阶段忽略", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(19));
+            LandOn(b, floor, world, true, 700);
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            Eq(PetBehaviorPhase.Emote, b.Phase, "一次性动作开始切入 Emote");
+            var r = b.Step(16, world, CompanionMode.Quiet, true);
+            Eq(PetActionState.Wave, r.RequestedAnimation, "Emote 请求对应动作");
+            b.NotifyOneShotCompleted();
+            Eq(PetBehaviorPhase.Idle, b.Phase, "播完回 Idle");
+
+            // 拖拽中忽略一次性动作通知。
+            b.BeginDrag(300, 200);
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            Eq(PetBehaviorPhase.Dragged, b.Phase, "Dragged 期间忽略一次性动作");
+        });
+
+        Run("SyncBodyGeometry 缩放后仍保持脚底紧贴平台并钳制在平台内", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(20));
+            LandOn(b, floor, world, true, 700);
+            // 模拟放大到 1.5 倍后重新对齐（尺寸变化，脚底应仍贴地）。
+            b.SyncBodyGeometry(b.Body.Left, b.Body.Top, 192 * 1.5, 208 * 1.5, world, true);
+            Near(floor.TopY, b.Body.FootY, 0.5, "缩放后脚底仍贴地");
+            True(b.Body.CenterX >= floor.Left && b.Body.CenterX <= floor.Right, "中心钳制在平台内");
+
+            // 把身体推到平台外再同步，应被钳回平台内。
+            b.SyncBodyGeometry(-500, b.Body.Top, 192, 208, world, true);
+            True(b.Body.CenterX >= floor.Left, "越界左缘应被钳回平台内");
+        });
     }
 }
