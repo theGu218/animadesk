@@ -43,6 +43,24 @@ public sealed class SpriteTimelinePlayer
     }
 
     /// <summary>
+    /// 当前帧的完整引用：携带所在动画的外挂 Sheet 路径（null 表示主 spritesheet）与 Row/Column。
+    /// 与 <see cref="CurrentFrame"/> 兼容，供渲染层区分主图集与外挂动作条带。
+    /// </summary>
+    public SpriteFrameRef CurrentFrameRef
+    {
+        get
+        {
+            if (_manifest.Animations.TryGetValue(CurrentState, out var anim) && anim.Frames.Count > 0)
+            {
+                int idx = Math.Clamp(_frameIndex, 0, anim.Frames.Count - 1);
+                return anim.Frames[idx].ToFrameRef(anim.Sheet);
+            }
+            // 兜底：当前状态缺失时回退中性帧（主图集）。
+            return _manifest.NeutralFrame.ToFrameRef(null);
+        }
+    }
+
+    /// <summary>
     /// 用角色清单构造播放器，初始停留在 Idle 第 0 帧。
     /// </summary>
     public SpriteTimelinePlayer(CharacterManifest manifest)
@@ -55,15 +73,26 @@ public sealed class SpriteTimelinePlayer
     }
 
     /// <summary>
-    /// 切换到指定动作。清单不含该状态时回退 Idle；
+    /// 切换到指定动作。清单不含该状态时按语义温和回退：
+    /// Fly 优先回退 DragHover（展翅滑翔），其余缺失状态（Sleep / SitDangle / ReadBook / Coding 等）回退 Idle；
     /// 相同状态且 <paramref name="restartIfSame"/> 为 false 时保持当前进度不重置。
     /// </summary>
     public void Play(PetActionState state, bool restartIfSame = false)
     {
-        var resolved = _manifest.Animations.ContainsKey(state) ? state : PetActionState.Idle;
+        var resolved = ResolveState(state);
         if (resolved == CurrentState && !restartIfSame)
             return; // 保持当前进度
         StartState(resolved);
+    }
+
+    // 语义回退链：命中清单直接播放；Fly 缺失时优先 DragHover，否则与其余缺失状态一律回退 Idle。
+    private PetActionState ResolveState(PetActionState state)
+    {
+        if (_manifest.Animations.ContainsKey(state))
+            return state;
+        if (state == PetActionState.Fly && _manifest.Animations.ContainsKey(PetActionState.DragHover))
+            return PetActionState.DragHover;
+        return PetActionState.Idle;
     }
 
     /// <summary>

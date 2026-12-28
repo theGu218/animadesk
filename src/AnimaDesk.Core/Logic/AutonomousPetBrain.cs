@@ -29,6 +29,13 @@ public sealed class AutonomousPetBrain
     private const double FallCrossTolerance = 14.0;// 下落穿越平台顶面的上一帧容差
     private const double MinFlyDistance = 220.0;   // 主动飞行落点的最小距离
     private const double FlySpeed = 420.0;         // 飞行平均水平速度（用于估算时长）
+    private const double WalkAccelMs = 200.0;      // 起步柔和加速时长（35% 速升到 100% 速）
+    private const double WalkDecelMs = 180.0;      // 距目标最后柔和减速时长
+    private const double WalkStartSpeedRatio = 0.35; // 起步初始速度比例
+    private const double WalkMinSpeedRatio = 0.12;   // 减速末段最低速度比例（保证能走到目标）
+    private const double SitDangleChance = 0.45;   // 停靠窗沿且解锁 SitDangle 时进入晃腿的概率
+    private const double QuietActivityChance = 0.50; // 安静模式解锁看书/写代码时进入活动的概率
+    private const double LivelyActivityChance = 0.20; // 活泼模式解锁看书/写代码时进入活动的概率
 
     private static readonly PetActionState[] LivelyEmotes =
         { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Jump, PetActionState.Wave };
@@ -53,6 +60,20 @@ public sealed class AutonomousPetBrain
     private int _walkDir;         // 散步方向（+1 右 / -1 左）
     private PetActionState _emoteState; // 当前 Emote 动作
     private double _emoteMs;      // Emote 剩余时长（安全超时，外部播完会提前通知）
+
+    // 自主乱飞开关与可用动画清单（按清单动态解锁新场景动作，有图就播、没图不空播）。
+    private bool _allowRandomFlight = true;
+    private IReadOnlySet<PetActionState>? _availableAnimations;
+
+    private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
+    private double _sitMs;        // Sit（窗沿晃腿）剩余时长
+    private double _activityMs;   // Activity（看书/写代码）剩余时长
+    private PetActionState _activityState; // 当前 Activity 动作（ReadBook / Coding）
+
+    // 落地单帧脉冲：LandOn 时记录冲击速度，MakeResult 输出 JustLanded 的那一帧消费。
+    private bool _justLanded;
+    private double _landImpactVx;
+    private double _landImpactVy;
 
     // 飞行插值参数
     private PerchSurface _flyTarget;
@@ -209,17 +230,51 @@ public sealed class AutonomousPetBrain
     }
 
     /// <summary>
-    /// 核心单帧推进。对 NaN / Infinity / 非正 deltaMs 安全返回当前状态（不漂移不崩溃），
-    /// 单帧步长钳制到 100ms。返回的 RequestedAnimation 仅在动作需要切换时给出。
+    /// 进入睡觉：若当前正停靠或站立（非 Dragged/Fall/WingCatch/Fly），切入 Sleep 相位并请求 Sleep 动画。
+    /// 清单未配 Sleep 动画时播放器会自动回退 Idle，但脑子仍安静保持 Sleep 相位 + 深呼吸微动。
+    /// 睡眠期间绝不自主 Walk/Fly/Emote；脚下窗口消失或关闭停靠会立刻解除停靠扑翅安全落地并自动醒来。
+    /// </summary>
+    public void EnterSleep()
+    {
+        if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
+            or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
+            return;
+        _phase = PetBehaviorPhase.Sleep;
+        _vx = 0.0;
+        _vy = 0.0;
+    }
+
+    /// <summary>优雅叫醒：仅当前为 Sleep 时回到 Idle 并重掷下一次自主决策计时。</summary>
+    public void WakeUp()
+    {
+        if (_phase == PetBehaviorPhase.Sleep)
+            EnterIdle();
+    }
+
+    /// <summary>
+    /// 核心单帧推进（兼容旧 4 参数签名）：默认允许自主乱飞、不启用按清单解锁的新场景动作。
     /// </summary>
     public BehaviorStepResult Step(double deltaMs, WorldSnapshot world, CompanionMode mode, bool windowPerchEnabled)
+        => Step(deltaMs, world, mode, windowPerchEnabled, allowRandomFlight: true, availableAnimations: null);
+
+    /// <summary>
+    /// 核心单帧推进（完整签名）。对 NaN / Infinity / 非正 deltaMs 安全返回当前状态（不漂移不崩溃），
+    /// 单帧步长钳制到 100ms。返回的 RequestedAnimation 仅在动作需要切换时给出。
+    /// BehaviorStepResult 精准填充瞬时速度 VelocityX/VelocityY 与落地单帧脉冲 JustLanded，驱动生命感微动。
+    /// </summary>
+    /// <param name="allowRandomFlight">是否允许 Lively 模式自主抽选乱飞；false 时原 Fly 概率平滑分配给 Walk 与 Emote/Activity，
+    /// 但窗口消失 / 高空松手触发的 Fall-&gt;WingCatch 扑翅救场依旧正常，正在飞的那一程也允许优雅飞完落地。</param>
+    /// <param name="availableAnimations">角色清单实际配置的动画集合；据此动态解锁 Fly/SitDangle/ReadBook/Coding 等新场景动作（有图就播、没图不空播）。</param>
+    public BehaviorStepResult Step(double deltaMs, WorldSnapshot world, CompanionMode mode, bool windowPerchEnabled, bool allowRandomFlight, IReadOnlySet<PetActionState>? availableAnimations = null)
     {
         if (double.IsNaN(deltaMs) || double.IsInfinity(deltaMs) || deltaMs <= 0.0)
-            return MakeResult(null, false);
+            return MakeResult(null, false, consumeLanded: false);
 
         double dtMs = Math.Min(deltaMs, MaxStepMs);
         double dt = dtMs / 1000.0;
         _lastMode = mode;
+        _allowRandomFlight = allowRandomFlight;
+        _availableAnimations = availableAnimations;
 
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         UpdateWorldBounds(world, surfaces);
@@ -252,6 +307,22 @@ public sealed class AutonomousPetBrain
                 break;
             case PetBehaviorPhase.Dragged:
                 break; // 位置由 UpdateDrag 驱动，大脑不做物理推进
+            case PetBehaviorPhase.Sleep:
+                if (_perchedId is null)
+                    EnterFall(0.0, 0.0); // 悬空入睡兜底：轻柔下坠，落地自动醒来
+                break; // 安静深呼吸，绝不自主动作
+            case PetBehaviorPhase.Sit:
+                if (_perchedId is null) { EnterFall(0.0, 0.0); break; }
+                _sitMs -= dtMs;
+                if (_sitMs <= 0.0)
+                    EnterIdle(); // 晃腿结束，回到待机重新决策
+                break;
+            case PetBehaviorPhase.Activity:
+                if (_perchedId is null) { EnterFall(0.0, 0.0); break; }
+                _activityMs -= dtMs;
+                if (_activityMs <= 0.0)
+                    EnterIdle(); // 看书/写代码结束，回到待机
+                break;
         }
 
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
@@ -260,9 +331,15 @@ public sealed class AutonomousPetBrain
             PetBehaviorPhase.Idle => PetActionState.Idle,
             PetBehaviorPhase.Walk => _walkDir >= 0 ? PetActionState.RunRight : PetActionState.RunLeft,
             PetBehaviorPhase.Emote => _emoteState,
-            PetBehaviorPhase.Fly => PetActionState.DragHover,
-            PetBehaviorPhase.WingCatch => PetActionState.DragHover,
+            // 有专属飞行图就播真飞行，否则平滑回退 DragHover（没图不空播）。
+            PetBehaviorPhase.Fly or PetBehaviorPhase.WingCatch =>
+                _availableAnimations is not null && _availableAnimations.Contains(PetActionState.Fly)
+                    ? PetActionState.Fly
+                    : PetActionState.DragHover,
             PetBehaviorPhase.Dragged => PetActionState.DragHover,
+            PetBehaviorPhase.Sleep => PetActionState.Sleep,
+            PetBehaviorPhase.Sit => PetActionState.SitDangle,
+            PetBehaviorPhase.Activity => _activityState,
             _ => null // Fall 保持当前动画，进入 WingCatch 时再展开龙翼
         };
 
@@ -284,11 +361,27 @@ public sealed class AutonomousPetBrain
 
         if (_lastMode == CompanionMode.Quiet)
         {
-            // 安静模式：绝不主动 Walk / Fly，只极克制地偶尔播安静小动作。
+            // 安静模式：绝不主动 Walk / Fly；解锁看书/写代码时可安静进入 Activity，否则极克制地偶尔播安静小动作。
+            if (TryEnterActivity(QuietActivityChance))
+                return;
             var quiet = _random.NextDouble() < 0.5 ? PetActionState.Think : PetActionState.Review;
             EnterEmote(quiet, 2000.0 + _random.NextDouble() * 1500.0);
             return;
         }
+
+        // 停靠窗沿且清单解锁 SitDangle：高概率进入悠闲晃腿（8~16 秒）。
+        if (_availableAnimations is not null && _availableAnimations.Contains(PetActionState.SitDangle)
+            && _perchedId is long pid && FindById(surfaces, pid) is PerchSurface perch
+            && perch.Kind == SurfaceKind.WindowTop
+            && _random.NextDouble() < SitDangleChance)
+        {
+            EnterSit(8000.0 + _random.NextDouble() * 8000.0);
+            return;
+        }
+
+        // 活泼模式解锁看书/写代码时，允许偶尔安静进入 Activity。
+        if (TryEnterActivity(LivelyActivityChance))
+            return;
 
         double r = _random.NextDouble();
         if (r < 0.40)
@@ -302,13 +395,40 @@ public sealed class AutonomousPetBrain
         }
         else if (r < 0.87)
         {
-            if (!TryAutoFly(surfaces) && !TryAutoWalk(surfaces))
-                EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
+            if (_allowRandomFlight)
+            {
+                if (!TryAutoFly(surfaces) && !TryAutoWalk(surfaces))
+                    EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
+            }
+            else
+            {
+                // 关闭自主乱飞：原 Fly 概率平滑分配给 Walk 与 Emote（绝不主动抽选 Fly）。
+                if (!TryAutoWalk(surfaces))
+                    EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
+            }
         }
         else
         {
             _decisionMs = RollIdleInterval(CompanionMode.Lively); // 继续待机一轮
         }
+    }
+
+    // 按清单解锁看书/写代码：有图才进入 Activity（10~18 秒安静陪伴，不抢视线），没图直接返回 false 不消耗随机。
+    private bool TryEnterActivity(double chance)
+    {
+        if (_availableAnimations is null)
+            return false;
+        bool canRead = _availableAnimations.Contains(PetActionState.ReadBook);
+        bool canCode = _availableAnimations.Contains(PetActionState.Coding);
+        if (!canRead && !canCode)
+            return false;
+        if (_random.NextDouble() >= chance)
+            return false;
+        PetActionState pick = canRead && canCode
+            ? (_random.NextDouble() < 0.5 ? PetActionState.ReadBook : PetActionState.Coding)
+            : (canRead ? PetActionState.ReadBook : PetActionState.Coding);
+        EnterActivity(pick, 10000.0 + _random.NextDouble() * 8000.0);
+        return true;
     }
 
     private void StepWalk(double dt, List<PerchSurface> surfaces)
@@ -327,7 +447,18 @@ public sealed class AutonomousPetBrain
         }
         var s = perch.Value;
 
-        double move = WalkSpeed * dt * _walkDir;
+        // 起步前 200ms 柔和加速（35% 速升到 100% 速），距目标最后 180ms 柔和减速停步，绝不生硬急刹。
+        _walkMs += dt * 1000.0;
+        double accel = WalkStartSpeedRatio + (1.0 - WalkStartSpeedRatio) * SmoothStep(Math.Clamp(_walkMs / WalkAccelMs, 0.0, 1.0));
+        double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离
+        double decelZone = WalkSpeed * (WalkDecelMs / 1000.0);
+        double decel = remaining >= decelZone ? 1.0 : Math.Max(WalkMinSpeedRatio, remaining / decelZone);
+        double speedFactor = accel * decel;
+        double speed = WalkSpeed * speedFactor;
+        _vx = speed * _walkDir; // 输出真实瞬时水平速度
+        _vy = 0.0;
+
+        double move = speed * dt * _walkDir;
         double newCenter = CenterX + move;
         bool handled = false;
 
@@ -455,9 +586,19 @@ public sealed class AutonomousPetBrain
         if (footY < minFoot)
             footY = minFoot;
 
+        double prevCx = CenterX;
+        double prevFoot = FootY;
         _left = cx - _width * 0.5;
         _top = footY - _height * FootRatio;
         _facingRight = _flyTargetX >= _flyStartX;
+
+        // 输出真实瞬时飞行速度（由本帧实际位移反推），驱动飞行倾角与落地 Q 弹。
+        double dt = dtMs / 1000.0;
+        if (dt > 0.0)
+        {
+            _vx = (CenterX - prevCx) / dt;
+            _vy = (FootY - prevFoot) / dt;
+        }
 
         if (t >= 1.0)
             LandOn(_flyTarget);
@@ -533,11 +674,31 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
     }
 
+    // 进入窗沿晃腿（Sit）：播放 SitDangle，持续指定时长后自动回 Idle。
+    private void EnterSit(double durationMs)
+    {
+        _phase = PetBehaviorPhase.Sit;
+        _sitMs = durationMs;
+        _vx = 0.0;
+        _vy = 0.0;
+    }
+
+    // 进入专注陪伴活动（Activity）：安静看书/写代码，不抢视线，持续指定时长后自动回 Idle。
+    private void EnterActivity(PetActionState state, double durationMs)
+    {
+        _phase = PetBehaviorPhase.Activity;
+        _activityState = state;
+        _activityMs = durationMs;
+        _vx = 0.0;
+        _vy = 0.0;
+    }
+
     private void StartWalk(double targetX)
     {
         _walkTargetX = targetX;
         _walkDir = targetX >= CenterX ? +1 : -1;
         _facingRight = _walkDir >= 0;
+        _walkMs = 0.0; // 重置起步加速计时
         _phase = PetBehaviorPhase.Walk;
     }
 
@@ -570,6 +731,10 @@ public sealed class AutonomousPetBrain
 
     private void LandOn(PerchSurface s)
     {
+        // 记录落地冲击速度，供 MakeResult 在落地那一帧输出 JustLanded 与真实冲击速度。
+        _landImpactVx = _vx;
+        _landImpactVy = _vy;
+        _justLanded = true;
         _perchedId = s.SurfaceId;
         _top = s.TopY - _height * FootRatio;
         _left = ClampCenter(CenterX, s) - _width * 0.5;
@@ -656,7 +821,8 @@ public sealed class AutonomousPetBrain
     // ---------- 几何与平台辅助 ----------
 
     private bool IsGrounded()
-        => _phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Walk or PetBehaviorPhase.Emote;
+        => _phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Walk or PetBehaviorPhase.Emote
+            or PetBehaviorPhase.Sleep or PetBehaviorPhase.Sit or PetBehaviorPhase.Activity;
 
     private double CenterX => _left + _width * 0.5;
     private double FootY => _top + _height * FootRatio;
@@ -795,9 +961,19 @@ public sealed class AutonomousPetBrain
         _minX = minX; _minY = minY; _maxX = maxX; _maxY = maxY;
     }
 
-    private BehaviorStepResult MakeResult(PetActionState? request, bool restart)
+    private BehaviorStepResult MakeResult(PetActionState? request, bool restart, bool consumeLanded = true)
     {
         bool allow = _phase == PetBehaviorPhase.Idle;
-        return new BehaviorStepResult(_left, _top, _phase, request, restart, allow, allow, _perchedId);
+        double vx = _vx, vy = _vy;
+        bool landed = false;
+        if (_justLanded && consumeLanded)
+        {
+            // 落地那一帧：输出真实冲击速度并置 JustLanded，随后立即消费（其余帧恒为 false）。
+            landed = true;
+            vx = _landImpactVx;
+            vy = _landImpactVy;
+            _justLanded = false;
+        }
+        return new BehaviorStepResult(_left, _top, _phase, request, restart, allow, allow, _perchedId, vx, vy, landed);
     }
 }

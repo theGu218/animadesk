@@ -29,6 +29,9 @@ public static class Program
         RunPlayerTests(manifest);
         RunSettingsTests();
         RunBrainTests();
+        RunMotionFeelTests();
+        RunPlayerUpgradeTests(jsonPath, manifest);
+        RunBrainUpgradeTests();
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -1431,6 +1434,723 @@ public static class Program
             // 把身体推到平台外再同步，应被钳回平台内。
             b.SyncBodyGeometry(-500, b.Body.Top, 192, 208, world, true);
             True(b.Body.CenterX >= floor.Left, "越界左缘应被钳回平台内");
+        });
+    }
+
+    // ---------- MotionFeelEngine 测试 ----------
+
+    // 断言变换有限且严格落在合法输出范围内。
+    private static void AssertTransformSane(MotionTransform t, string label)
+    {
+        True(!double.IsNaN(t.OffsetX) && !double.IsInfinity(t.OffsetX), $"{label}: OffsetX 非法 {t.OffsetX}");
+        True(!double.IsNaN(t.OffsetY) && !double.IsInfinity(t.OffsetY), $"{label}: OffsetY 非法 {t.OffsetY}");
+        True(!double.IsNaN(t.ScaleX) && !double.IsInfinity(t.ScaleX), $"{label}: ScaleX 非法 {t.ScaleX}");
+        True(!double.IsNaN(t.ScaleY) && !double.IsInfinity(t.ScaleY), $"{label}: ScaleY 非法 {t.ScaleY}");
+        True(!double.IsNaN(t.RotationDeg) && !double.IsInfinity(t.RotationDeg), $"{label}: RotationDeg 非法 {t.RotationDeg}");
+        True(t.ScaleX >= 0.82 && t.ScaleX <= 1.18, $"{label}: ScaleX 越界 {t.ScaleX}");
+        True(t.ScaleY >= 0.82 && t.ScaleY <= 1.18, $"{label}: ScaleY 越界 {t.ScaleY}");
+        True(t.RotationDeg >= -18 && t.RotationDeg <= 18, $"{label}: RotationDeg 越界 {t.RotationDeg}");
+        True(t.OffsetX >= -20 && t.OffsetX <= 20, $"{label}: OffsetX 越界 {t.OffsetX}");
+        True(t.OffsetY >= -20 && t.OffsetY <= 20, $"{label}: OffsetY 越界 {t.OffsetY}");
+    }
+
+    private static void RunMotionFeelTests()
+    {
+        Console.WriteLine("[MotionFeelEngine]");
+
+        Run("待机呼吸幅值合法且有律动（ScaleY ±0.015 量级，位移/旋转归零）", () =>
+        {
+            var e = new MotionFeelEngine();
+            double minSy = double.MaxValue, maxSy = double.MinValue;
+            double minSx = double.MaxValue, maxSx = double.MinValue;
+            for (int i = 0; i < 500; i++) // 约 8 秒，覆盖两个多呼吸周期
+            {
+                var t = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+                AssertTransformSane(t, $"Idle 第 {i} 帧");
+                minSy = Math.Min(minSy, t.ScaleY); maxSy = Math.Max(maxSy, t.ScaleY);
+                minSx = Math.Min(minSx, t.ScaleX); maxSx = Math.Max(maxSx, t.ScaleX);
+                True(Math.Abs(t.OffsetX) < 0.5 && Math.Abs(t.OffsetY) < 0.5, "Idle 位移应平滑归零");
+                True(Math.Abs(t.RotationDeg) < 0.5, "Idle 旋转应平滑归零");
+            }
+            True(maxSy - minSy > 0.01, $"待机呼吸应有明显律动（幅值 {maxSy - minSy}）");
+            True(minSy >= 0.98 && maxSy <= 1.02, $"ScaleY 呼吸幅值应在 ±0.02 内 [{minSy},{maxSy}]");
+            True(minSx >= 0.985 && maxSx <= 1.015, $"ScaleX 呼吸幅值应在 ±0.015 内 [{minSx},{maxSx}]");
+        });
+
+        Run("睡觉深沉呼吸幅值更大（5 秒周期，ScaleY ±0.020 量级）", () =>
+        {
+            var e = new MotionFeelEngine();
+            double minSy = double.MaxValue, maxSy = double.MinValue;
+            for (int i = 0; i < 700; i++) // 约 11.2 秒，覆盖两个多周期
+            {
+                var t = e.Update(16, PetBehaviorPhase.Sleep, 0, 0, false);
+                AssertTransformSane(t, $"Sleep 第 {i} 帧");
+                minSy = Math.Min(minSy, t.ScaleY); maxSy = Math.Max(maxSy, t.ScaleY);
+            }
+            True(maxSy - minSy > 0.02, $"睡眠呼吸律动应更深沉（幅值 {maxSy - minSy}）");
+            True(minSy >= 0.975 && maxSy <= 1.025, $"Sleep ScaleY 幅值应在 ±0.025 内 [{minSy},{maxSy}]");
+        });
+
+        Run("飞行随水平速度前倾且钳制在 ±11°，上下柔和飘浮", () =>
+        {
+            var e = new MotionFeelEngine();
+            for (int i = 0; i < 120; i++)
+                e.Update(16, PetBehaviorPhase.Fly, 420, 0, false);
+            var right = e.Update(16, PetBehaviorPhase.Fly, 420, 0, false);
+            True(right.RotationDeg > 5 && right.RotationDeg <= 11.5, $"右飞应前倾且受限（{right.RotationDeg}°）");
+
+            for (int i = 0; i < 200; i++)
+                e.Update(16, PetBehaviorPhase.Fly, -420, 0, false);
+            var left = e.Update(16, PetBehaviorPhase.Fly, -420, 0, false);
+            True(left.RotationDeg < -5 && left.RotationDeg >= -11.5, $"左飞应反向前倾且受限（{left.RotationDeg}°）");
+
+            // 极端速度仍被钳制，绝不发散。
+            for (int i = 0; i < 200; i++)
+            {
+                var t = e.Update(16, PetBehaviorPhase.Fly, 50000, 0, false);
+                AssertTransformSane(t, $"极端速度第 {i} 帧");
+                True(Math.Abs(t.RotationDeg) <= 18, "极端速度旋转仍受全局钳制");
+            }
+            var extreme = e.Update(16, PetBehaviorPhase.Fly, 50000, 0, false);
+            True(Math.Abs(extreme.RotationDeg) <= 11.5, $"稳态前倾应钳制在 ±11°（{extreme.RotationDeg}°）");
+
+            // 飘浮 OffsetY 在 ±6px 量级律动。
+            var e2 = new MotionFeelEngine();
+            double minOy = double.MaxValue, maxOy = double.MinValue;
+            for (int i = 0; i < 250; i++)
+            {
+                var t = e2.Update(16, PetBehaviorPhase.Fly, 0, 0, false);
+                minOy = Math.Min(minOy, t.OffsetY); maxOy = Math.Max(maxOy, t.OffsetY);
+            }
+            True(maxOy - minOy > 6, $"飞行应有上下飘浮律动（幅值 {maxOy - minOy}）");
+            True(minOy >= -7 && maxOy <= 7, $"飘浮幅度应约 ±6px [{minOy},{maxOy}]");
+        });
+
+        Run("落地 Q 弹压扁后平滑回正（带过冲），冲击越大压扁越深", () =>
+        {
+            var e = new MotionFeelEngine();
+            e.TriggerLandingSquash(450);
+            var first = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            True(first.ScaleY < 0.94, $"落地瞬间应压扁 ScaleY（{first.ScaleY}）");
+            True(first.ScaleX > 1.04, $"落地瞬间应横向胀大 ScaleX（{first.ScaleX}）");
+
+            double maxSy = double.MinValue;
+            for (int i = 0; i < 120; i++) // 约 1.9 秒回正
+            {
+                var t = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+                AssertTransformSane(t, $"回正第 {i} 帧");
+                maxSy = Math.Max(maxSy, t.ScaleY);
+            }
+            var settled = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            Near(1.0, settled.ScaleY, 0.02, "回正后 ScaleY 应归 1");
+            Near(1.0, settled.ScaleX, 0.02, "回正后 ScaleX 应归 1");
+            True(maxSy > 1.005, $"欠阻尼弹簧回正应有轻微过冲（峰值 {maxSy}）");
+
+            // 冲击越大压扁越深。
+            var light = new MotionFeelEngine();
+            light.TriggerLandingSquash(120);
+            var l = light.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            var heavy = new MotionFeelEngine();
+            heavy.TriggerLandingSquash(900);
+            var h = heavy.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            True(h.ScaleY < l.ScaleY, $"重落地应压得更扁（重 {h.ScaleY} < 轻 {l.ScaleY}）");
+            True(h.ScaleY >= 0.88 && l.ScaleY <= 0.93, "压扁幅度应落在 0.88~0.93 区间");
+        });
+
+        Run("摸头弹跳：轻压 ScaleY~0.93 微抬回弹后归位", () =>
+        {
+            var e = new MotionFeelEngine();
+            e.TriggerPatBounce();
+            var first = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            Near(0.93, first.ScaleY, 0.02, "摸头瞬间轻压 ScaleY");
+            bool lifted = false;
+            for (int i = 0; i < 100; i++)
+            {
+                var t = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+                AssertTransformSane(t, $"摸头回弹第 {i} 帧");
+                if (t.OffsetY < -0.3) lifted = true;
+            }
+            True(lifted, "摸头应有微抬回弹（OffsetY 上抬）");
+            var settled = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
+            Near(1.0, settled.ScaleY, 0.02, "摸头回弹后 ScaleY 归 1");
+            Near(0.0, settled.OffsetY, 0.5, "摸头回弹后位移归零");
+        });
+
+        Run("拖拽钟摆：随水平速度反向轻摆（±14° 内），停手弹簧自然回正", () =>
+        {
+            var e = new MotionFeelEngine();
+            for (int i = 0; i < 60; i++)
+            {
+                var t = e.Update(16, PetBehaviorPhase.Dragged, 600, 0, false);
+                AssertTransformSane(t, $"拖拽第 {i} 帧");
+            }
+            var swing = e.Update(16, PetBehaviorPhase.Dragged, 600, 0, false);
+            True(swing.RotationDeg < -3, $"右拖应反向左摆（{swing.RotationDeg}°）");
+            True(swing.RotationDeg >= -14.5, $"钟摆应钳制在 ±14°（{swing.RotationDeg}°）");
+
+            for (int i = 0; i < 150; i++) // 停手约 2.4 秒
+                e.Update(16, PetBehaviorPhase.Dragged, 0, 0, false);
+            var rest = e.Update(16, PetBehaviorPhase.Dragged, 0, 0, false);
+            True(Math.Abs(rest.RotationDeg) < 0.5, $"停手后应自然回正（{rest.RotationDeg}°）");
+            True(Math.Abs(rest.OffsetX) < 0.5, "停手后水平滞后位移应归零");
+        });
+
+        Run("下落竖直拉伸，落地瞬间衔接 Q 弹压扁", () =>
+        {
+            var e = new MotionFeelEngine();
+            for (int i = 0; i < 40; i++)
+                e.Update(16, PetBehaviorPhase.Fall, 0, 300, false);
+            var fall = e.Update(16, PetBehaviorPhase.Fall, 0, 300, false);
+            True(fall.ScaleY > 1.02, $"下落应竖直拉伸 ScaleY（{fall.ScaleY}）");
+            True(fall.ScaleX < 0.99, $"下落应横向收窄 ScaleX（{fall.ScaleX}）");
+
+            var land = e.Update(16, PetBehaviorPhase.Idle, 0, 300, justLanded: true);
+            True(land.ScaleY < 0.95, $"落地帧应立刻衔接压扁（{land.ScaleY}）");
+        });
+
+        Run("Reset 清空回默认 (0,0,1,1,0)，非法 deltaMs 安全返回当前变换", () =>
+        {
+            var e = new MotionFeelEngine();
+            e.TriggerLandingSquash(600);
+            e.Update(16, PetBehaviorPhase.Dragged, 500, 0, false);
+            e.Reset();
+            var def = e.Update(0, PetBehaviorPhase.Idle, 0, 0, false); // 非法增量返回当前快照
+            Eq(new MotionTransform(0, 0, 1, 1, 0), def, "Reset 后应回默认变换");
+
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, -10.0 })
+            {
+                var t = e.Update(bad, PetBehaviorPhase.Fly, 420, 0, false);
+                AssertTransformSane(t, "非法增量");
+                Eq(def, t, "非法增量应原样返回当前变换，不推进状态");
+            }
+        });
+
+        Run("长时间极端 deltaMs 与极端速度绝不发散或产生 NaN", () =>
+        {
+            var e = new MotionFeelEngine();
+            var phases = (PetBehaviorPhase[])Enum.GetValues(typeof(PetBehaviorPhase));
+            var rng = new Random(2026);
+            double[] deltas = { 16, 50, 5000, 1e9, double.NaN, double.PositiveInfinity, double.NegativeInfinity, 0, -100 };
+            for (int i = 0; i < 20000; i++)
+            {
+                double d = deltas[rng.Next(deltas.Length)];
+                var phase = phases[rng.Next(phases.Length)];
+                double vx = (rng.NextDouble() - 0.5) * 1e6;
+                double vy = (rng.NextDouble() - 0.5) * 1e6;
+                bool landed = rng.Next(20) == 0;
+                var t = e.Update(d, phase, vx, vy, landed);
+                AssertTransformSane(t, $"极端压力第 {i} 帧");
+            }
+        });
+    }
+
+    // ---------- SpriteTimelinePlayer 升级测试 ----------
+
+    // 构造一份仅含 Idle 的最小清单（用于验证无 DragHover 时 Fly 回退 Idle）。
+    private static CharacterManifest MakeMinimalManifest()
+    {
+        var m = new CharacterManifest { Id = "mini", Columns = 8, Rows = 11 };
+        m.Animations[PetActionState.Idle] = new SpriteAnimationSpec
+        {
+            Loop = true,
+            Frames = { new SpriteFrameSpec { Row = 0, Column = 0, DurationMs = 200 } }
+        };
+        return m;
+    }
+
+    // 给清单外挂一条自定义 Rows/Columns 的 Fly 动作条带。
+    private static void AddExternalFlyStrip(CharacterManifest m)
+    {
+        m.Animations[PetActionState.Fly] = new SpriteAnimationSpec
+        {
+            Loop = true,
+            Sheet = "animations/fly.png",
+            Rows = 2,
+            Columns = 4,
+            CellWidth = 256,
+            CellHeight = 256,
+            Frames =
+            {
+                new SpriteFrameSpec { Row = 0, Column = 0, DurationMs = 120 },
+                new SpriteFrameSpec { Row = 0, Column = 3, DurationMs = 120 },
+                new SpriteFrameSpec { Row = 1, Column = 2, DurationMs = 140 }
+            }
+        };
+    }
+
+    private static void RunPlayerUpgradeTests(string jsonPath, CharacterManifest manifest)
+    {
+        Console.WriteLine("[SpriteTimelinePlayer 升级 / 外挂条带]");
+
+        Run("外挂动作条带清单校验：带 Sheet 的自定义 Rows/Columns 合法通过", () =>
+        {
+            var m = CharacterManifest.LoadFromFile(jsonPath);
+            AddExternalFlyStrip(m);
+            m.Validate(); // 不应抛出
+            Eq("animations/fly.png", m.Animations[PetActionState.Fly].Sheet, "外挂 Sheet 路径");
+            Eq(2, m.Animations[PetActionState.Fly].Rows, "自定义 Rows");
+            Eq(4, m.Animations[PetActionState.Fly].Columns, "自定义 Columns");
+        });
+
+        Run("外挂动作条带越界拦截：列越界 / 行越界 / 非法网格均被校验拒绝", () =>
+        {
+            var colBad = CharacterManifest.LoadFromFile(jsonPath);
+            AddExternalFlyStrip(colBad);
+            colBad.Animations[PetActionState.Fly].Frames[1].Column = 4; // 越界（Columns=4，最大 3）
+            Throws<InvalidDataException>(() => colBad.Validate(), "外挂列越界");
+
+            var rowBad = CharacterManifest.LoadFromFile(jsonPath);
+            AddExternalFlyStrip(rowBad);
+            rowBad.Animations[PetActionState.Fly].Frames[2].Row = 2; // 越界（Rows=2，最大 1）
+            Throws<InvalidDataException>(() => rowBad.Validate(), "外挂行越界");
+
+            var gridBad = CharacterManifest.LoadFromFile(jsonPath);
+            AddExternalFlyStrip(gridBad);
+            gridBad.Animations[PetActionState.Fly].Columns = 0; // 非法网格
+            Throws<InvalidDataException>(() => gridBad.Validate(), "外挂非法网格");
+        });
+
+        Run("CurrentFrameRef 主图集：Sheet 为 null 且坐标与 CurrentFrame 一致", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest);
+            var r0 = p.CurrentFrameRef;
+            True(r0.Sheet is null, "主图集 Sheet 应为 null");
+            Eq(new GridCoord(0, 0), r0.Coord, "初始帧坐标");
+            Eq(p.CurrentFrame, r0.Coord, "CurrentFrameRef 与 CurrentFrame 坐标一致");
+
+            p.Advance(620); // 进入 Idle 第 1 帧
+            var r1 = p.CurrentFrameRef;
+            True(r1.Sheet is null, "主图集 Sheet 仍为 null");
+            Eq(new GridCoord(0, 4), r1.Coord, "第 1 帧坐标");
+            Eq(p.CurrentFrame, r1.Coord, "推进后坐标仍一致");
+        });
+
+        Run("CurrentFrameRef 外挂条带：携带 Sheet 路径与正确 Row/Column", () =>
+        {
+            var m = CharacterManifest.LoadFromFile(jsonPath);
+            AddExternalFlyStrip(m);
+            var p = new SpriteTimelinePlayer(m);
+            p.Play(PetActionState.Fly);
+            Eq(PetActionState.Fly, p.CurrentState, "有专属飞行图应直接播放 Fly");
+            var r0 = p.CurrentFrameRef;
+            Eq("animations/fly.png", r0.Sheet, "外挂 Sheet 路径");
+            Eq(new GridCoord(0, 0), r0.Coord, "外挂首帧坐标");
+
+            p.Advance(120); // 进入第 1 帧
+            var r1 = p.CurrentFrameRef;
+            Eq("animations/fly.png", r1.Sheet, "外挂 Sheet 路径保持");
+            Eq(new GridCoord(0, 3), r1.Coord, "外挂第 1 帧坐标");
+            Eq(p.CurrentFrame, r1.Coord, "外挂坐标与 CurrentFrame 一致");
+        });
+
+        Run("Fly -> DragHover 回退链：无飞行图时平滑回退展翅滑翔", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest); // 真实清单含 DragHover、无 Fly
+            p.Play(PetActionState.Fly);
+            Eq(PetActionState.DragHover, p.CurrentState, "Fly 缺失应回退 DragHover");
+            Eq(new GridCoord(4, 1), p.CurrentFrame, "回退后应为 DragHover 首帧");
+            True(p.CurrentFrameRef.Sheet is null, "回退帧仍来自主图集");
+
+            // 既无 Fly 也无 DragHover 时回退 Idle。
+            var min = new SpriteTimelinePlayer(MakeMinimalManifest());
+            min.Play(PetActionState.Fly);
+            Eq(PetActionState.Idle, min.CurrentState, "无 DragHover 时 Fly 应回退 Idle");
+        });
+
+        Run("Sleep/SitDangle/ReadBook/Coding 缺失均回退 Idle，未知状态仍回退 Idle", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest); // 真实清单未配这些新动作
+            foreach (var state in new[] { PetActionState.Sleep, PetActionState.SitDangle, PetActionState.ReadBook, PetActionState.Coding })
+            {
+                p.Play(state, restartIfSame: true);
+                Eq(PetActionState.Idle, p.CurrentState, $"{state} 缺失应回退 Idle");
+                Eq(new GridCoord(0, 0), p.CurrentFrame, $"{state} 回退后帧坐标");
+            }
+            p.Play((PetActionState)999, restartIfSame: true);
+            Eq(PetActionState.Idle, p.CurrentState, "未知状态应回退 Idle");
+        });
+    }
+
+    // ---------- AutonomousPetBrain 升级测试 ----------
+
+    private static IReadOnlySet<PetActionState> AnimSet(params PetActionState[] states)
+        => new HashSet<PetActionState>(states);
+
+    private static void RunBrainUpgradeTests()
+    {
+        Console.WriteLine("[AutonomousPetBrain 升级]");
+
+        Run("allowRandomFlight=false 长时段绝不主动乱飞，但仍正常 Walk/Emote", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(101));
+            LandOn(b, floor, world, true, 300, CompanionMode.Lively);
+            bool sawWalk = false, sawEmote = false;
+            for (int i = 0; i < 12000; i++) // 约 192 秒
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: false);
+                True(r.Phase != PetBehaviorPhase.Fly, $"关闭乱飞第 {i} 帧出现主动 Fly");
+                if (r.Phase == PetBehaviorPhase.Walk) sawWalk = true;
+                if (r.Phase == PetBehaviorPhase.Emote) sawEmote = true;
+            }
+            True(sawWalk, "关闭乱飞后原 Fly 概率应分配给 Walk");
+            True(sawEmote, "关闭乱飞后仍应有 Emote");
+        });
+
+        Run("allowRandomFlight=false 窗口消失仍扑翅救场：Fall -> WingCatch 稳落地面", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(102));
+            LandOn(b, window, world, true, 650);
+            var floorOnly = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor });
+            bool sawFall = false, sawWingCatch = false, landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, floorOnly, CompanionMode.Lively, true, allowRandomFlight: false);
+                if (r.Phase == PetBehaviorPhase.Fall) sawFall = true;
+                if (r.Phase == PetBehaviorPhase.WingCatch) sawWingCatch = true;
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId) { landed = true; break; }
+            }
+            True(sawFall, "关闭乱飞不影响失足 Fall");
+            True(sawWingCatch, "关闭乱飞不影响扑翅救场 WingCatch");
+            True(landed, "应安全落到地面");
+        });
+
+        Run("飞行中途关闭乱飞：当前这一程优雅飞完落地，之后不再主动乱飞", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(103));
+            LandOn(b, floor, world, true, 300);
+            b.ForceFlyTo(window, 650);
+            for (int i = 0; i < 10; i++)
+                b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: true);
+            Eq(PetBehaviorPhase.Fly, b.Phase, "前置应正在主动飞行");
+
+            bool landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: false);
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == window.SurfaceId) { landed = true; break; }
+            }
+            True(landed, "关闭乱飞后当前这一程应优雅飞完落到目标窗口");
+
+            for (int i = 0; i < 4000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: false);
+                True(r.Phase != PetBehaviorPhase.Fly, "落地后不应再发起新的主动乱飞");
+            }
+        });
+
+        Run("EnterSleep/WakeUp：入睡安静不自主动作，叫醒优雅回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(104));
+            LandOn(b, floor, world, true, 700);
+            b.EnterSleep();
+            Eq(PetBehaviorPhase.Sleep, b.Phase, "EnterSleep 进入 Sleep");
+            var first = b.Step(16, world, CompanionMode.Lively, true);
+            Eq(PetActionState.Sleep, first.RequestedAnimation, "入睡应请求 Sleep 动画");
+            True(!first.AllowGaze && !first.AllowBlink, "睡眠禁止注视与眨眼");
+
+            for (int i = 0; i < 6000; i++) // 约 96 秒
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true);
+                True(r.Phase == PetBehaviorPhase.Sleep, $"睡眠第 {i} 帧不应自主切换阶段（{r.Phase}）");
+                True(!r.AllowGaze && !r.AllowBlink, "睡眠期间持续禁止注视与眨眼");
+            }
+            b.WakeUp();
+            Eq(PetBehaviorPhase.Idle, b.Phase, "WakeUp 优雅回 Idle");
+            var awake = b.Step(16, world, CompanionMode.Lively, true);
+            True(awake.AllowGaze && awake.AllowBlink, "醒来恢复注视与眨眼");
+        });
+
+        Run("危险阶段 EnterSleep 被忽略（Dragged/Fly），非危险阶段可入睡", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(105));
+            LandOn(b, floor, world, true, 300);
+            b.ForceFlyTo(window, 650);
+            b.EnterSleep();
+            Eq(PetBehaviorPhase.Fly, b.Phase, "Fly 期间 EnterSleep 应被忽略");
+
+            b.BeginDrag(300, 200);
+            b.EnterSleep();
+            Eq(PetBehaviorPhase.Dragged, b.Phase, "Dragged 期间 EnterSleep 应被忽略");
+        });
+
+        Run("睡着时脚下窗口被关：解除停靠 Fall -> WingCatch 安全落地并自动醒来", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(106));
+            LandOn(b, window, world, true, 650);
+            b.EnterSleep();
+            Eq(PetBehaviorPhase.Sleep, b.Phase, "前置在窗口上入睡");
+
+            var floorOnly = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor });
+            bool sawFall = false, sawWingCatch = false, landed = false, landedPulse = false;
+            double maxFoot = double.MinValue;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, floorOnly, CompanionMode.Lively, true);
+                maxFoot = Math.Max(maxFoot, b.Body.FootY);
+                if (r.Phase == PetBehaviorPhase.Fall) sawFall = true;
+                if (r.Phase == PetBehaviorPhase.WingCatch) sawWingCatch = true;
+                if (r.JustLanded) landedPulse = true;
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId) { landed = true; break; }
+            }
+            True(sawFall, "睡着关窗应先解除停靠进入 Fall");
+            True(sawWingCatch, "应自动扑翅缓冲 WingCatch");
+            True(landed, "应安全落到地面");
+            True(landedPulse, "落地那一帧应有 JustLanded 脉冲");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "落地后应自动醒来回 Idle（而非继续 Sleep）");
+            True(maxFoot <= floor.TopY + 0.5, "绝不掉出地面");
+        });
+
+        Run("睡着时关闭 windowPerchEnabled：同样扑翅安全落地并自动醒来", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(107));
+            LandOn(b, window, world, true, 650);
+            b.EnterSleep();
+            bool landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, false, allowRandomFlight: false);
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId) { landed = true; break; }
+            }
+            True(landed, "关闭停靠开关后睡着的桌宠应安全落到地面");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "落地后自动醒来回 Idle");
+        });
+
+        Run("停靠窗沿自动解锁 SitDangle：高概率进入 Sit 晃腿 8~16 秒后回 Idle", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(108));
+            LandOn(b, window, world, true, 650);
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunRight, PetActionState.RunLeft,
+                PetActionState.Think, PetActionState.Review, PetActionState.DragHover, PetActionState.SitDangle);
+
+            bool sawSit = false, requestedDangle = false;
+            int sitFrames = 0;
+            for (int i = 0; i < 15000; i++) // 约 240 秒，足够多次决策命中 45%
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: false, availableAnimations: set);
+                if (r.Phase == PetBehaviorPhase.Sit)
+                {
+                    sawSit = true;
+                    sitFrames++;
+                    Eq(window.SurfaceId, r.PerchedSurfaceId, "晃腿应停靠在窗沿");
+                    if (r.RequestedAnimation == PetActionState.SitDangle) requestedDangle = true;
+                    True(!r.AllowGaze && !r.AllowBlink, "晃腿期间不抢视线");
+                }
+                else if (sawSit)
+                {
+                    break; // 第一段晃腿结束
+                }
+            }
+            True(sawSit, "停靠窗沿且解锁 SitDangle 应进入 Sit");
+            True(requestedDangle, "Sit 应请求 SitDangle 动画");
+            double sitMs = sitFrames * 16.0;
+            True(sitMs >= 8000 - 32 && sitMs <= 16000 + 32, $"晃腿时长 {sitMs}ms 应在 8~16 秒");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "晃腿结束应回 Idle");
+        });
+
+        Run("安静模式解锁 ReadBook/Coding：进入 Activity 安静陪伴 10~18 秒，绝不 Walk/Fly", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(109));
+            LandOn(b, floor, world, true, 700);
+            var set = AnimSet(PetActionState.Idle, PetActionState.Think, PetActionState.Review,
+                PetActionState.ReadBook, PetActionState.Coding);
+
+            bool sawActivity = false, requestedValid = false;
+            int actFrames = 0;
+            for (int i = 0; i < 40000; i++) // 约 640 秒
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true, allowRandomFlight: false, availableAnimations: set);
+                True(r.Phase != PetBehaviorPhase.Walk && r.Phase != PetBehaviorPhase.Fly, "安静模式绝不 Walk/Fly");
+                if (r.Phase == PetBehaviorPhase.Activity)
+                {
+                    sawActivity = true;
+                    actFrames++;
+                    True(!r.AllowGaze && !r.AllowBlink, "活动期间不抢视线");
+                    if (r.RequestedAnimation == PetActionState.ReadBook || r.RequestedAnimation == PetActionState.Coding)
+                        requestedValid = true;
+                }
+                else if (sawActivity)
+                {
+                    break;
+                }
+            }
+            True(sawActivity, "安静模式解锁看书/写代码应进入 Activity");
+            True(requestedValid, "Activity 应请求 ReadBook 或 Coding");
+            double actMs = actFrames * 16.0;
+            True(actMs >= 10000 - 32 && actMs <= 18000 + 32, $"活动时长 {actMs}ms 应在 10~18 秒");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "活动结束应回 Idle");
+        });
+
+        Run("Fly/WingCatch 动画升级：清单含 Fly 请求真飞行，缺 Fly 仍回退 DragHover", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var withFly = AnimSet(PetActionState.Idle, PetActionState.DragHover, PetActionState.Fly, PetActionState.Sleep);
+            var b = NewBrain(new Random(110));
+            LandOn(b, floor, world, true, 300);
+            b.ForceFlyTo(window, 650);
+            var fly = b.Step(16, world, CompanionMode.Quiet, true, allowRandomFlight: true, availableAnimations: withFly);
+            Eq(PetActionState.Fly, fly.RequestedAnimation, "有专属飞行图应请求 Fly");
+
+            // 睡着关窗触发 WingCatch，同样升级为 Fly。
+            var b2 = NewBrain(new Random(111));
+            LandOn(b2, window, world, true, 650);
+            b2.EnterSleep();
+            var floorOnly = new WorldSnapshot(
+                new[] { new ScreenRect(0, 0, 1920, 1040) },
+                new[] { floor });
+            bool wingRequestedFly = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b2.Step(16, floorOnly, CompanionMode.Quiet, true, allowRandomFlight: false, availableAnimations: withFly);
+                if (r.Phase == PetBehaviorPhase.WingCatch && r.RequestedAnimation == PetActionState.Fly)
+                    wingRequestedFly = true;
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId) break;
+            }
+            True(wingRequestedFly, "WingCatch 有飞行图也应请求 Fly");
+
+            // 清单缺 Fly：回退 DragHover（没图不空播）。
+            var noFly = AnimSet(PetActionState.Idle, PetActionState.DragHover);
+            var b3 = NewBrain(new Random(112));
+            LandOn(b3, floor, world, true, 300);
+            b3.ForceFlyTo(window, 650);
+            var fallback = b3.Step(16, world, CompanionMode.Quiet, true, allowRandomFlight: true, availableAnimations: noFly);
+            Eq(PetActionState.DragHover, fallback.RequestedAnimation, "缺 Fly 应回退 DragHover");
+        });
+
+        Run("JustLanded 落地单帧脉冲：高空坠落恰一帧 true 且携带冲击速度，其余帧 false", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(113));
+            b.BeginDrag(300, 200);
+            b.UpdateDrag(1500 - 96, 100, 0, 0); // 高空，远离平台
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Fall, b.Phase, "高空松手进入 Fall");
+
+            int landedCount = 0;
+            double impactVy = 0;
+            bool landed = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                if (r.JustLanded)
+                {
+                    landedCount++;
+                    impactVy = r.VelocityY;
+                    Eq(PetBehaviorPhase.Idle, r.Phase, "落地帧应已回 Idle");
+                    Eq(floor.SurfaceId, r.PerchedSurfaceId, "落地帧应绑定地面");
+                }
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == floor.SurfaceId) { landed = true; }
+            }
+            True(landed, "应安全落地");
+            Eq(1, landedCount, "整个坠落过程 JustLanded 应恰好出现一帧");
+            True(impactVy > 50, $"落地帧应携带正的竖直冲击速度（{impactVy}）");
+
+            // 落地后持续 Idle 不应再有脉冲。
+            for (int i = 0; i < 50; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                True(!r.JustLanded, "落地后持续 Idle 不应再有 JustLanded");
+            }
+        });
+
+        Run("轻放吸附落台也输出 JustLanded 单帧脉冲", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(114));
+            b.BeginDrag(400, 300);
+            double top = floor.TopY - 208 * AutonomousPetBrain.FootRatio;
+            b.UpdateDrag(500 - 96, top, 0, 0);
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Idle, b.Phase, "轻放直接回 Idle");
+            var r = b.Step(16, world, CompanionMode.Quiet, true);
+            True(r.JustLanded, "轻放落台后首帧应有 JustLanded");
+            var r2 = b.Step(16, world, CompanionMode.Quiet, true);
+            True(!r2.JustLanded, "脉冲仅一帧，次帧应消费完毕");
+        });
+
+        Run("Walk 平滑加减速与速度输出：起步柔和、中段满速、末段减速、方向一致", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new Random(115));
+            LandOn(b, floor, world, true, 300, CompanionMode.Lively);
+            // 等到进入 Walk。
+            bool walking = false;
+            for (int i = 0; i < 6000; i++)
+            {
+                b.Step(16, world, CompanionMode.Lively, true);
+                if (b.Phase == PetBehaviorPhase.Walk) { walking = true; break; }
+            }
+            True(walking, "前置应先触发一次 Walk");
+
+            var speeds = new List<double>();
+            int dir = 0;
+            double prevCx = b.Body.CenterX;
+            for (int i = 0; i < 1000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Lively, true);
+                if (r.Phase != PetBehaviorPhase.Walk) break;
+                True(!r.JustLanded, "散步不应触发落地脉冲");
+                speeds.Add(r.VelocityX);
+                double cx = b.Body.CenterX;
+                if (Math.Abs(cx - prevCx) > 1e-6)
+                    dir = cx > prevCx ? +1 : -1;
+                prevCx = cx;
+                Near(0, r.VelocityY, 1e-9, "散步竖直速度应为 0");
+            }
+            True(speeds.Count >= 20, $"散步应持续足够帧数（{speeds.Count}）");
+            double first = Math.Abs(speeds[0]);
+            True(first >= 175 * 0.30 && first <= 175 * 0.55, $"起步首帧应柔和加速（{first} px/s）");
+            double peak = speeds.Max(Math.Abs);
+            True(peak >= 175 * 0.95, $"中段应达到满速（峰值 {peak} px/s）");
+            double last = Math.Abs(speeds[^1]);
+            True(last < 175 * 0.6, $"末段应柔和减速（{last} px/s）");
+            True(speeds.All(v => dir == 0 || Math.Sign(v) == dir || Math.Abs(v) < 1e-6), "速度方向应与行进方向一致");
+        });
+
+        Run("Fly 输出真实瞬时速度：水平前飞、中段弧线抬升竖直速度为负", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain(new Random(116));
+            LandOn(b, floor, world, true, 300);
+            b.ForceFlyTo(window, 650); // 向右飞
+            bool sawPositiveVx = false, sawNegativeVy = false;
+            for (int i = 0; i < 2000; i++)
+            {
+                var r = b.Step(16, world, CompanionMode.Quiet, true);
+                if (r.Phase == PetBehaviorPhase.Fly)
+                {
+                    if (r.VelocityX > 50) sawPositiveVx = true;
+                    if (r.VelocityY < -10) sawNegativeVy = true;
+                }
+                if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == window.SurfaceId) break;
+            }
+            True(sawPositiveVx, "右飞应输出正水平速度");
+            True(sawNegativeVy, "中段弧线抬升应输出负竖直速度");
+        });
+
+        Run("Dragged 输出拖拽瞬时速度（UpdateDrag 注入的速度精准透传）", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain(new Random(117));
+            b.BeginDrag(300, 200);
+            b.UpdateDrag(320, 180, 250, -120);
+            var r = b.Step(16, world, CompanionMode.Quiet, true);
+            Eq(PetBehaviorPhase.Dragged, r.Phase, "拖拽阶段");
+            Near(250, r.VelocityX, 1e-9, "拖拽水平速度透传");
+            Near(-120, r.VelocityY, 1e-9, "拖拽竖直速度透传");
+            True(!r.JustLanded, "拖拽不应有落地脉冲");
         });
     }
 }
