@@ -1,0 +1,152 @@
+using AnimaDesk.Core.Models;
+
+namespace AnimaDesk.Core.Logic;
+
+/// <summary>
+/// 精灵图时间轴播放器：按帧时长精确推进动画，支持循环取模与一次性动作自动回 Idle。
+/// 与渲染层彻底解耦，只负责「当前应显示哪一帧」这一纯逻辑。
+/// </summary>
+public sealed class SpriteTimelinePlayer
+{
+    private readonly CharacterManifest _manifest;
+    private int _frameIndex;
+    // 当前帧已经消耗的毫秒数（0 <= _elapsedInFrame < 当前帧时长）。
+    private double _elapsedInFrame;
+
+    /// <summary>
+    /// 一次性（非循环）动作播完并切回 Idle 时触发，参数为刚播完的状态。
+    /// </summary>
+    public event Action<PetActionState>? OneShotCompleted;
+
+    /// <summary>当前动作状态。</summary>
+    public PetActionState CurrentState { get; private set; } = PetActionState.Idle;
+
+    /// <summary>当前帧在当前动画帧列表中的下标。</summary>
+    public int CurrentFrameIndex => _frameIndex;
+
+    /// <summary>是否正在播放一次性（非循环）动作。</summary>
+    public bool IsPlayingOneShot { get; private set; }
+
+    /// <summary>当前应显示的精灵图网格坐标。</summary>
+    public GridCoord CurrentFrame
+    {
+        get
+        {
+            if (_manifest.Animations.TryGetValue(CurrentState, out var anim) && anim.Frames.Count > 0)
+            {
+                int idx = Math.Clamp(_frameIndex, 0, anim.Frames.Count - 1);
+                return anim.Frames[idx].ToCoord();
+            }
+            // 兜底：当前状态缺失时回退中性帧，避免渲染崩溃。
+            return _manifest.NeutralFrame.ToCoord();
+        }
+    }
+
+    /// <summary>
+    /// 用角色清单构造播放器，初始停留在 Idle 第 0 帧。
+    /// </summary>
+    public SpriteTimelinePlayer(CharacterManifest manifest)
+    {
+        _manifest = manifest ?? throw new ArgumentNullException(nameof(manifest));
+        CurrentState = PetActionState.Idle;
+        _frameIndex = 0;
+        _elapsedInFrame = 0;
+        IsPlayingOneShot = manifest.Animations.TryGetValue(PetActionState.Idle, out var idle) && !idle.Loop;
+    }
+
+    /// <summary>
+    /// 切换到指定动作。清单不含该状态时回退 Idle；
+    /// 相同状态且 <paramref name="restartIfSame"/> 为 false 时保持当前进度不重置。
+    /// </summary>
+    public void Play(PetActionState state, bool restartIfSame = false)
+    {
+        var resolved = _manifest.Animations.ContainsKey(state) ? state : PetActionState.Idle;
+        if (resolved == CurrentState && !restartIfSame)
+            return; // 保持当前进度
+        StartState(resolved);
+    }
+
+    /// <summary>
+    /// 推进时间轴并返回当前帧。对 NaN / Infinity / 非正增量安全返回当前帧；
+    /// 循环动画对大 deltaMs 正确取模不卡死；非循环动画播完自动切回 Idle 并触发 OneShotCompleted。
+    /// </summary>
+    public GridCoord Advance(double deltaMs)
+    {
+        if (double.IsNaN(deltaMs) || double.IsInfinity(deltaMs) || deltaMs <= 0)
+            return CurrentFrame;
+
+        if (!_manifest.Animations.TryGetValue(CurrentState, out var anim) || anim.Frames.Count == 0)
+            return CurrentFrame;
+
+        var frames = anim.Frames;
+
+        if (anim.Loop)
+        {
+            // 循环动画：把「当前帧起点 + 已消耗 + 增量」对整周期取模，O(帧数) 定位，避免大 deltaMs 逐帧空转。
+            double cycleMs = 0;
+            foreach (var f in frames)
+                cycleMs += f.DurationMs;
+            if (cycleMs <= 0)
+                return CurrentFrame;
+
+            double startMs = 0;
+            for (int i = 0; i < _frameIndex && i < frames.Count; i++)
+                startMs += frames[i].DurationMs;
+
+            double pos = (startMs + _elapsedInFrame + deltaMs) % cycleMs;
+
+            double acc = 0;
+            for (int i = 0; i < frames.Count; i++)
+            {
+                double dur = frames[i].DurationMs;
+                if (pos < acc + dur)
+                {
+                    _frameIndex = i;
+                    _elapsedInFrame = pos - acc;
+                    return CurrentFrame;
+                }
+                acc += dur;
+            }
+
+            // 理论上 pos < cycleMs 必命中某一帧；兜底回到第 0 帧。
+            _frameIndex = 0;
+            _elapsedInFrame = 0;
+            return CurrentFrame;
+        }
+
+        // 非循环动画：逐帧消耗剩余时间，播完最后一帧后切回 Idle。
+        double remaining = _elapsedInFrame + deltaMs;
+        while (true)
+        {
+            double dur = frames[_frameIndex].DurationMs;
+            if (remaining < dur)
+            {
+                _elapsedInFrame = remaining;
+                return CurrentFrame;
+            }
+
+            remaining -= dur;
+            if (_frameIndex >= frames.Count - 1)
+            {
+                var completed = CurrentState;
+                StartState(PetActionState.Idle);
+                OneShotCompleted?.Invoke(completed);
+                return CurrentFrame;
+            }
+
+            _frameIndex++;
+        }
+    }
+
+    // 真正重置到某个状态的起点（要求该状态一定存在于清单中）。
+    private void StartState(PetActionState state)
+    {
+        if (!_manifest.Animations.TryGetValue(state, out var anim))
+            throw new InvalidOperationException($"角色清单缺少必需动画: {state}。");
+
+        CurrentState = state;
+        _frameIndex = 0;
+        _elapsedInFrame = 0;
+        IsPlayingOneShot = !anim.Loop;
+    }
+}
