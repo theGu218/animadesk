@@ -1,0 +1,47 @@
+namespace AnimaDesk.Core.Models;
+
+/// <summary>
+/// 用户的本地桌宠偏好设置（保存在 %APPDATA%\AnimaDesk\settings.json，不进入代码仓库）。
+/// </summary>
+public sealed class PetSettings
+{
+    public const double MinScale = 0.5;
+    public const double MaxScale = 2.0;
+
+    /// <summary>缩放倍率（1.0 = 原始 192x208 逻辑像素）。</summary>
+    public double Scale { get; set; } = 1.0;
+
+    /// <summary>陪伴模式：默认活泼自由。</summary>
+    public CompanionMode Mode { get; set; } = CompanionMode.Lively;
+
+    /// <summary>是否开启 16 方向眼神跟随鼠标。</summary>
+    public bool GazeFollowEnabled { get; set; } = true;
+
+    /// <summary>是否允许停靠在其他软件窗口上沿（第 2 块启用）。</summary>
+    public bool WindowPerchEnabled { get; set; } = true;
+
+    /// <summary>是否开启窗口鼠标穿透（开启后可从托盘菜单恢复）。</summary>
+    public bool ClickThroughEnabled { get; set; } = false;
+
+    /// <summary>点击“打开 ChatGPT”时跳转的网页地址。</summary>
+    public string ChatUrl { get; set; } = "https://chatgpt.com/";
+
+    /// <summary>上次记忆的窗口左上角位置（单位：WPF 逻辑像素；null 表示首次启动自动定位）。</summary>
+    public double? LastLeft { get; set; }
+    public double? LastTop { get; set; }
+
+    /// <summary>归一化并钳制越界参数，避免手改配置导致显示异常。</summary>
+    public void Normalize()
+    {
+        if (double.IsNaN(Scale) || double.IsInfinity(Scale))
+            Scale = 1.0;
+        Scale = Math.Clamp(Scale, MinScale, MaxScale);
+
+        if (string.IsNullOrWhiteSpace(ChatUrl) ||
+            (!ChatUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+             !ChatUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+        {
+            ChatUrl = "https://chatgpt.com/";
+        }
+    }
+}

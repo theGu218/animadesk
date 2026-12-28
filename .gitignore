@@ -1,0 +1,20 @@
+# .NET 构建产物
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+.vscode/
+
+# 私人与未确认公开发布授权的角色图像素材（按协作约定不进入代码仓库）
+characters/*/spritesheet.png
+characters/*/spritesheet.webp
+characters/*/*.gif
+characters/*/*.mp4
+characters/*/*.webm
+
+# 本地运行日志与敏感配置
+*.log
+*.env
+secrets.*

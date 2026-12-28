@@ -1,0 +1,168 @@
+{
+  "id": "gpt-dragon",
+  "name": "GPT小姐",
+  "description": "银白色的小龙娘，清冷温柔，平时安静陪你学习与写代码。",
+  "spritesheet": "spritesheet.png",
+  "columns": 8,
+  "rows": 11,
+  "cellWidth": 192,
+  "cellHeight": 208,
+  "neutralFrame": { "row": 0, "column": 6 },
+  "animations": {
+    "Idle": {
+      "loop": true,
+      "frames": [
+        { "row": 0, "column": 0, "durationMs": 280 },
+        { "row": 0, "column": 1, "durationMs": 110 },
+        { "row": 0, "column": 2, "durationMs": 110 },
+        { "row": 0, "column": 3, "durationMs": 140 },
+        { "row": 0, "column": 4, "durationMs": 140 },
+        { "row": 0, "column": 5, "durationMs": 320 }
+      ]
+    },
+    "RunRight": {
+      "loop": true,
+      "frames": [
+        { "row": 1, "column": 0, "durationMs": 110 },
+        { "row": 1, "column": 1, "durationMs": 110 },
+        { "row": 1, "column": 2, "durationMs": 110 },
+        { "row": 1, "column": 3, "durationMs": 110 },
+        { "row": 1, "column": 4, "durationMs": 110 },
+        { "row": 1, "column": 5, "durationMs": 110 },
+        { "row": 1, "column": 6, "durationMs": 110 },
+        { "row": 1, "column": 7, "durationMs": 150 }
+      ]
+    },
+    "RunLeft": {
+      "loop": true,
+      "frames": [
+        { "row": 2, "column": 0, "durationMs": 110 },
+        { "row": 2, "column": 1, "durationMs": 110 },
+        { "row": 2, "column": 2, "durationMs": 110 },
+        { "row": 2, "column": 3, "durationMs": 110 },
+        { "row": 2, "column": 4, "durationMs": 110 },
+        { "row": 2, "column": 5, "durationMs": 110 },
+        { "row": 2, "column": 6, "durationMs": 110 },
+        { "row": 2, "column": 7, "durationMs": 150 }
+      ]
+    },
+    "Wave": {
+      "loop": false,
+      "frames": [
+        { "row": 3, "column": 0, "durationMs": 140 },
+        { "row": 3, "column": 1, "durationMs": 140 },
+        { "row": 3, "column": 2, "durationMs": 140 },
+        { "row": 3, "column": 3, "durationMs": 220 },
+        { "row": 3, "column": 1, "durationMs": 140 },
+        { "row": 3, "column": 2, "durationMs": 140 },
+        { "row": 3, "column": 3, "durationMs": 260 }
+      ]
+    },
+    "Jump": {
+      "loop": false,
+      "frames": [
+        { "row": 4, "column": 0, "durationMs": 120 },
+        { "row": 4, "column": 1, "durationMs": 120 },
+        { "row": 4, "column": 2, "durationMs": 160 },
+        { "row": 4, "column": 3, "durationMs": 120 },
+        { "row": 4, "column": 4, "durationMs": 220 }
+      ]
+    },
+    "DragHover": {
+      "loop": true,
+      "frames": [
+        { "row": 4, "column": 1, "durationMs": 120 },
+        { "row": 4, "column": 2, "durationMs": 140 },
+        { "row": 4, "column": 3, "durationMs": 140 },
+        { "row": 4, "column": 2, "durationMs": 120 }
+      ]
+    },
+    "Sad": {
+      "loop": false,
+      "frames": [
+        { "row": 5, "column": 0, "durationMs": 140 },
+        { "row": 5, "column": 1, "durationMs": 140 },
+        { "row": 5, "column": 2, "durationMs": 160 },
+        { "row": 5, "column": 3, "durationMs": 220 },
+        { "row": 5, "column": 4, "durationMs": 220 },
+        { "row": 5, "column": 5, "durationMs": 180 },
+        { "row": 5, "column": 6, "durationMs": 180 },
+        { "row": 5, "column": 7, "durationMs": 260 }
+      ]
+    },
+    "WaitConfirm": {
+      "loop": false,
+      "frames": [
+        { "row": 6, "column": 0, "durationMs": 160 },
+        { "row": 6, "column": 1, "durationMs": 160 },
+        { "row": 6, "column": 2, "durationMs": 220 },
+        { "row": 6, "column": 3, "durationMs": 220 },
+        { "row": 6, "column": 4, "durationMs": 160 },
+        { "row": 6, "column": 5, "durationMs": 240 }
+      ]
+    },
+    "Think": {
+      "loop": false,
+      "frames": [
+        { "row": 7, "column": 0, "durationMs": 160 },
+        { "row": 7, "column": 1, "durationMs": 160 },
+        { "row": 7, "column": 2, "durationMs": 240 },
+        { "row": 7, "column": 3, "durationMs": 240 },
+        { "row": 7, "column": 4, "durationMs": 160 },
+        { "row": 7, "column": 5, "durationMs": 260 }
+      ]
+    },
+    "Review": {
+      "loop": false,
+      "frames": [
+        { "row": 8, "column": 0, "durationMs": 160 },
+        { "row": 8, "column": 1, "durationMs": 180 },
+        { "row": 8, "column": 2, "durationMs": 220 },
+        { "row": 8, "column": 3, "durationMs": 220 },
+        { "row": 8, "column": 4, "durationMs": 180 },
+        { "row": 8, "column": 5, "durationMs": 260 }
+      ]
+    },
+    "Notify": {
+      "loop": false,
+      "frames": [
+        { "row": 4, "column": 0, "durationMs": 100 },
+        { "row": 4, "column": 1, "durationMs": 110 },
+        { "row": 4, "column": 2, "durationMs": 150 },
+        { "row": 4, "column": 3, "durationMs": 110 },
+        { "row": 4, "column": 4, "durationMs": 160 },
+        { "row": 3, "column": 0, "durationMs": 130 },
+        { "row": 3, "column": 1, "durationMs": 130 },
+        { "row": 3, "column": 2, "durationMs": 130 },
+        { "row": 3, "column": 3, "durationMs": 180 },
+        { "row": 3, "column": 1, "durationMs": 130 },
+        { "row": 3, "column": 2, "durationMs": 130 },
+        { "row": 3, "column": 3, "durationMs": 220 },
+        { "row": 6, "column": 0, "durationMs": 150 },
+        { "row": 6, "column": 1, "durationMs": 180 },
+        { "row": 6, "column": 2, "durationMs": 260 },
+        { "row": 6, "column": 3, "durationMs": 260 },
+        { "row": 6, "column": 4, "durationMs": 160 },
+        { "row": 6, "column": 5, "durationMs": 200 }
+      ]
+    }
+  },
+  "lookDirections": [
+    { "angleDeg": 0.0,   "row": 9,  "column": 0 },
+    { "angleDeg": 22.5,  "row": 9,  "column": 1 },
+    { "angleDeg": 45.0,  "row": 9,  "column": 2 },
+    { "angleDeg": 67.5,  "row": 9,  "column": 3 },
+    { "angleDeg": 90.0,  "row": 9,  "column": 4 },
+    { "angleDeg": 112.5, "row": 9,  "column": 5 },
+    { "angleDeg": 135.0, "row": 9,  "column": 6 },
+    { "angleDeg": 157.5, "row": 9,  "column": 7 },
+    { "angleDeg": 180.0, "row": 10, "column": 0 },
+    { "angleDeg": 202.5, "row": 10, "column": 1 },
+    { "angleDeg": 225.0, "row": 10, "column": 2 },
+    { "angleDeg": 247.5, "row": 10, "column": 3 },
+    { "angleDeg": 270.0, "row": 10, "column": 4 },
+    { "angleDeg": 292.5, "row": 10, "column": 5 },
+    { "angleDeg": 315.0, "row": 10, "column": 6 },
+    { "angleDeg": 337.5, "row": 10, "column": 7 }
+  ]
+}

@@ -1,0 +1,84 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace AnimaDesk.Core.Models;
+
+/// <summary>
+/// 角色包清单（characters/&lt;id&gt;/character.json），实现程序引擎与角色素材彻底解耦。
+/// </summary>
+public sealed class CharacterManifest
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Spritesheet { get; set; } = "spritesheet.png";
+    public int Columns { get; set; } = 8;
+    public int Rows { get; set; } = 11;
+    public int CellWidth { get; set; } = 192;
+    public int CellHeight { get; set; } = 208;
+    public SpriteFrameSpec NeutralFrame { get; set; } = new() { Row = 0, Column = 6, DurationMs = 200 };
+    public Dictionary<PetActionState, SpriteAnimationSpec> Animations { get; set; } = new();
+    public List<LookDirectionSpec> LookDirections { get; set; } = new();
+
+    /// <summary>
+    /// 从角色目录加载并校验 character.json。
+    /// </summary>
+    public static CharacterManifest LoadFromFile(string jsonPath)
+    {
+        if (!File.Exists(jsonPath))
+            throw new FileNotFoundException($"找不到角色清单文件: {jsonPath}", jsonPath);
+
+        var json = File.ReadAllText(jsonPath);
+        var manifest = JsonSerializer.Deserialize<CharacterManifest>(json, JsonOptions)
+            ?? throw new InvalidDataException($"无法解析角色清单 JSON: {jsonPath}");
+
+        manifest.Validate();
+        return manifest;
+    }
+
+    /// <summary>
+    /// 校验基础维度、必选动画和单元格越界情况。
+    /// </summary>
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Id))
+            throw new InvalidDataException("角色清单缺少 id。");
+        if (Columns <= 0 || Rows <= 0 || CellWidth <= 0 || CellHeight <= 0)
+            throw new InvalidDataException("精灵图行列与单元格尺寸必须为正整数。");
+        if (!Animations.TryGetValue(PetActionState.Idle, out var idle) || idle.Frames.Count == 0)
+            throw new InvalidDataException("角色清单必须包含非空的 Idle 动画。");
+
+        ValidateCell(NeutralFrame.Row, NeutralFrame.Column, "NeutralFrame");
+
+        foreach (var (state, anim) in Animations)
+        {
+            if (anim.Frames.Count == 0)
+                throw new InvalidDataException($"动画 {state} 的帧列表为空。");
+            foreach (var f in anim.Frames)
+            {
+                ValidateCell(f.Row, f.Column, state.ToString());
+                if (f.DurationMs <= 0)
+                    throw new InvalidDataException($"动画 {state} 存在非法帧时长: {f.DurationMs}ms。");
+            }
+        }
+
+        foreach (var look in LookDirections)
+        {
+            ValidateCell(look.Row, look.Column, $"LookDirection({look.AngleDeg})");
+        }
+    }
+
+    private void ValidateCell(int row, int col, string context)
+    {
+        if (row < 0 || row >= Rows || col < 0 || col >= Columns)
+            throw new InvalidDataException($"{context} 网格坐标越界: ({row}, {col})，范围应为 0..{Rows - 1}, 0..{Columns - 1}。");
+    }
+}
