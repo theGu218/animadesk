@@ -181,7 +181,7 @@ public partial class MainWindow : Window
 
     private void CaptureWorld()
     {
-        _lastWorld = _surfaceProvider.Capture(_selfHwnd);
+        _lastWorld = _surfaceProvider.Capture(_selfHwnd, ReadPhysicalBounds().Height * AutonomousPetBrain.FootRatio);
         _worldAgeMs = 0;
     }
 

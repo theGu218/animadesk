@@ -17,7 +17,7 @@ internal sealed class DesktopSurfaceProvider
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, nint param);
 
-    public WorldSnapshot Capture(nint selfHwnd)
+    public WorldSnapshot Capture(nint selfHwnd, double requiredHeight)
     {
         var screens = Screen.AllScreens;
         var areas = new ScreenRect[screens.Length];
@@ -39,7 +39,7 @@ internal sealed class DesktopSurfaceProvider
             // 从前向后枚举。最大化窗口、小弹窗等即使自身不能落脚，也要参与后续遮挡。
             if (canPerch && rect.Width >= 220 && rect.Height >= 120)
             {
-                var edge = LongestVisibleEdge(rect, areas, _occluders);
+                var edge = LongestVisibleEdge(rect, areas, _occluders, requiredHeight);
                 if (edge.Right - edge.Left >= MinVisibleWidth)
                     surfaces.Add(new PerchSurface(hwnd.ToInt64(), SurfaceKind.WindowTop, edge.Left, edge.Right, rect.Top));
             }
@@ -51,12 +51,12 @@ internal sealed class DesktopSurfaceProvider
     }
 
     private (double Left, double Right) LongestVisibleEdge(
-        ScreenRect frame, ScreenRect[] areas, List<ScreenRect> occluders)
+        ScreenRect frame, ScreenRect[] areas, List<ScreenRect> occluders, double requiredHeight)
     {
         _segments.Clear();
         foreach (var area in areas)
         {
-            if (frame.Top < area.Top + 60 || frame.Top >= area.Bottom)
+            if (frame.Top < area.Top + requiredHeight || frame.Top >= area.Bottom)
                 continue;
             double left = Math.Max(frame.Left, area.Left);
             double right = Math.Min(frame.Right, area.Right);

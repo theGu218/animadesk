@@ -1199,6 +1199,37 @@ public static class Program
             Near(-800, b.Body.Left, 0.01, "保留 x");
         });
 
+        Run("副屏窗顶净空按实际身高过滤，缩放后不再停靠过高窗沿", () =>
+        {
+            var edge = new PerchSurface(9, SurfaceKind.WindowTop, -1200, -200, 420);
+            var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, -1400, 0, 1200);
+            var world = new WorldSnapshot([new ScreenRect(-1400, 200, 0, 1200)], [floor, edge]);
+            var b = NewBrain();
+            b.BeginDrag(-900, 420 - 208 * AutonomousPetBrain.FootRatio);
+            b.EndDrag(world, true);
+            Eq(9L, b.Body.PerchedSurfaceId!.Value, "小尺寸可完整站立");
+            b.SyncBodyGeometry(-900, 420 - 330 * AutonomousPetBrain.FootRatio, 280, 330, world, true);
+            b.EndDrag(world, true);
+            True(b.Body.PerchedSurfaceId is null && b.Body.Top >= 200, "放大后不再挡脸");
+            b.ForceFlyTo(edge, -800);
+            for (int i = 0; i < 200; i++) b.Step(20, world, CompanionMode.Quiet, true);
+            Eq(-1L, b.Body.PerchedSurfaceId!.Value, "过高目的地不可落脚");
+        });
+
+        Run("飞行过程中窗口移动，落点跟随最新的窗口坐标", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain();
+            b.ForceFlyTo(window, 650);
+            b.Step(50, world, CompanionMode.Quiet, true);
+            var moved = window with { TopY = 610, Left = 1000, Right = 1500 };
+            var changed = new WorldSnapshot(world.WorkAreas, [floor, moved]);
+            for (int i = 0; i < 100 && b.Phase == PetBehaviorPhase.Fly; i++)
+                b.Step(50, changed, CompanionMode.Quiet, true);
+            Near(610, b.Body.FootY, .001, "按实际窗沿高度着陆");
+            True(b.Body.CenterX >= 1000, "落在移动后的窗口");
+        });
+
         Run("拖拽轻放：脚底贴近平台且速度不大时 EndDrag 直接吸附落台回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);

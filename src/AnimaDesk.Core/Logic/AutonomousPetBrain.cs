@@ -599,7 +599,13 @@ public sealed class AutonomousPetBrain
         _flyMs += dtMs;
 
         // 目标窗口消失（或窗口停靠被关闭）：优雅重选安全地面落脚点继续落稳。
-        if (FindById(surfaces, _flyTarget.SurfaceId) is null)
+        if (FindById(surfaces, _flyTarget.SurfaceId) is PerchSurface target)
+        {
+            _flyTargetX = ClampCenter(_flyTargetX + target.Left - _flyTarget.Left, target);
+            _flyTargetFootY = target.TopY;
+            _flyTarget = target;
+        }
+        else
         {
             var ground = FindSafeLanding(surfaces, CenterX);
             StartFly(ground, CenterX);
@@ -874,7 +880,7 @@ public sealed class AutonomousPetBrain
     private static double SanitizePositive(double v, double fallback)
         => double.IsNaN(v) || double.IsInfinity(v) || v <= 0.0 ? fallback : v;
 
-    private static List<PerchSurface> AvailableSurfaces(WorldSnapshot world, bool windowPerchEnabled)
+    private List<PerchSurface> AvailableSurfaces(WorldSnapshot world, bool windowPerchEnabled)
     {
         var list = new List<PerchSurface>();
         foreach (var s in world.Surfaces)
@@ -883,6 +889,20 @@ public sealed class AutonomousPetBrain
                 continue;
             if (double.IsNaN(s.Left) || double.IsNaN(s.Right) || double.IsNaN(s.TopY) || s.Right < s.Left)
                 continue;
+            // DPI 或角色缩放发生变化时，上一份快照中的窗沿可能已不够高。
+            if (s.Kind == SurfaceKind.WindowTop && world.WorkAreas.Count > 0)
+            {
+                bool fits = false;
+                foreach (var area in world.WorkAreas)
+                {
+                    if (s.Left >= area.Right || s.Right <= area.Left ||
+                        s.TopY < area.Top + _height * FootRatio || s.TopY >= area.Bottom)
+                        continue;
+                    fits = true;
+                    break;
+                }
+                if (!fits) continue;
+            }
             list.Add(s);
         }
         return list;
