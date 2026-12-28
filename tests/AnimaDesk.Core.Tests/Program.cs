@@ -1130,7 +1130,7 @@ public static class Program
             True(maxFoot <= floor.TopY + 0.5, "绝不掉出地面");
         });
 
-        Run("拖拽与松手：BeginDrag->Dragged，高空 EndDrag->Fall->WingCatch 安全落地", () =>
+        Run("拖拽与松手：BeginDrag->Dragged，高空甩出 EndDrag->Fall->WingCatch 安全落地", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);
             var b = NewBrain(new Random(6));
@@ -1141,7 +1141,7 @@ public static class Program
             Near(0, b.Body.VelocityY, 1e-9, "拖拽清空竖直速度");
 
             // 松手点选在地面正上方且不在窗口水平范围内（中心 1500），确保一路落到地面。
-            b.UpdateDrag(1500 - 96, 100, 200, 0); // 高空，footY≈300 远离任何平台
+            b.UpdateDrag(1500 - 96, 100, 500, 0); // 高空甩出，footY≈300 远离任何平台
             b.EndDrag(world, true);
             Eq(PetBehaviorPhase.Fall, b.Phase, "高空松手进入 Fall");
 
@@ -1164,6 +1164,39 @@ public static class Program
             True(landed, "高空甩手后应扑翅安全落到地面");
             True(maxFoot <= floor.TopY + 0.5, "绝不掉出屏幕");
             Near(floor.TopY, b.Body.FootY, 0.5, "落地脚底对齐");
+        });
+
+        Run("桌面空白处轻放保持原位，长时间活泼模式、点击和睡醒后仍不掉落", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain(new Random(47));
+            b.BeginDrag(100, 100);
+            b.UpdateDrag(1050, 245, 15, -17);
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Idle, b.Phase, "轻放应原地待机");
+            b.EnterSleep();
+            b.Step(40, world, CompanionMode.Lively, true);
+            Eq(PetBehaviorPhase.Sleep, b.Phase, "睡眠不掉落");
+            b.WakeUp();
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            b.NotifyOneShotCompleted();
+            for (int i = 0; i < 3000; i++)
+            {
+                var r = b.Step(50, world, CompanionMode.Lively, true);
+                Near(1050, r.Left, 0.001, "横坐标");
+                Near(245, r.Top, 0.001, "纵坐标");
+                True(r.PerchedSurfaceId is null && !r.JustLanded, "不假冒落台");
+            }
+        });
+
+        Run("副屏空白区轻放靠近屏幕顶部时露出全身", () =>
+        {
+            var world = new WorldSnapshot([new ScreenRect(-1600, 210, 0, 1100)], []);
+            var b = NewBrain();
+            b.BeginDrag(-800, 143);
+            b.EndDrag(world, true);
+            Near(210, b.Body.Top, 0.01, "以副屏顶部为界");
+            Near(-800, b.Body.Left, 0.01, "保留 x");
         });
 
         Run("拖拽轻放：脚底贴近平台且速度不大时 EndDrag 直接吸附落台回 Idle", () =>
@@ -1376,7 +1409,7 @@ public static class Program
             var dragged = b.Step(16, world, CompanionMode.Quiet, true);
             True(!dragged.AllowGaze && !dragged.AllowBlink, "Dragged 禁止注视与眨眼");
 
-            b.UpdateDrag(400, 100, 0, 0);
+            b.UpdateDrag(400, 100, 0, 550);
             b.EndDrag(world, true); // 高空 -> Fall
             var fall = b.Step(16, world, CompanionMode.Quiet, true);
             True(!fall.AllowGaze && !fall.AllowBlink, "Fall 禁止注视与眨眼");
@@ -2034,7 +2067,7 @@ public static class Program
             var world = MakeSingleWorld(out var floor, out _);
             var b = NewBrain(new Random(113));
             b.BeginDrag(300, 200);
-            b.UpdateDrag(1500 - 96, 100, 0, 0); // 高空，远离平台
+            b.UpdateDrag(1500 - 96, 100, 0, 550); // 高空甩出，远离平台
             b.EndDrag(world, true);
             Eq(PetBehaviorPhase.Fall, b.Phase, "高空松手进入 Fall");
 

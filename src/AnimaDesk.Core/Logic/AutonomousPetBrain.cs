@@ -49,6 +49,7 @@ public sealed class AutonomousPetBrain
     private double _vx;
     private double _vy;
     private long? _perchedId;
+    private bool _parked; // 手动放在空白处，保留位置直到再次拖动或明确起飞。
     private PetBehaviorPhase _phase = PetBehaviorPhase.Idle;
     private bool _facingRight = true;
     private CompanionMode _lastMode = CompanionMode.Lively;
@@ -130,6 +131,8 @@ public sealed class AutonomousPetBrain
         _width = SanitizePositive(width, _width);
         _height = SanitizePositive(height, _height);
 
+        if (_parked)
+            KeepVisible(world);
         if (!IsGrounded() || _perchedId is not long id)
             return;
 
@@ -153,6 +156,8 @@ public sealed class AutonomousPetBrain
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
+        _parked = false;
+        _justLanded = false;
         _phase = PetBehaviorPhase.Dragged;
         _perchedId = null;
         _vx = 0.0;
@@ -172,7 +177,7 @@ public sealed class AutonomousPetBrain
 
     /// <summary>
     /// 松手：若脚底刚好贴近某可用平台（容差 16px、水平在平台内且速度不大）则直接落台回 Idle；
-    /// 否则带着甩手速度进入 Fall 重力下落。
+    /// 轻放到空白处则自由停放，只有甩出才进入 Fall。
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
@@ -200,8 +205,32 @@ public sealed class AutonomousPetBrain
 
         if (best is not null)
             LandOn(best.Value);
+        else if (gentle)
+        {
+            _parked = true;
+            _perchedId = null;
+            KeepVisible(world);
+            EnterIdle();
+        }
         else
             EnterFall(_vx, _vy);
+    }
+
+    // 在实际工作区内钳制位置，屏幕之间的空洞不算可用区域。
+    private void KeepVisible(WorldSnapshot world)
+    {
+        double nearest = double.MaxValue, x = _left, y = _top;
+        foreach (var area in world.WorkAreas)
+        {
+            double left = Math.Clamp(_left, area.Left, Math.Max(area.Left, area.Right - _width));
+            double top = Math.Clamp(_top, area.Top, Math.Max(area.Top, area.Bottom - _height * FootRatio));
+            double dx = left - _left, dy = top - _top;
+            double distance = dx * dx + dy * dy;
+            if (distance >= nearest) continue;
+            (x, y, nearest) = (left, top, distance);
+            if (distance == 0) break;
+        }
+        (_left, _top) = (x, y);
     }
 
     /// <summary>
@@ -286,7 +315,7 @@ public sealed class AutonomousPetBrain
         switch (_phase)
         {
             case PetBehaviorPhase.Idle:
-                StepIdle(dtMs, surfaces);
+                if (!_parked) StepIdle(dtMs, surfaces);
                 break;
             case PetBehaviorPhase.Walk:
                 StepWalk(dt, surfaces);
@@ -308,7 +337,7 @@ public sealed class AutonomousPetBrain
             case PetBehaviorPhase.Dragged:
                 break; // 位置由 UpdateDrag 驱动，大脑不做物理推进
             case PetBehaviorPhase.Sleep:
-                if (_perchedId is null)
+                if (!_parked && _perchedId is null)
                     EnterFall(0.0, 0.0); // 悬空入睡兜底：轻柔下坠，落地自动醒来
                 break; // 安静深呼吸，绝不自主动作
             case PetBehaviorPhase.Sit:
@@ -704,6 +733,7 @@ public sealed class AutonomousPetBrain
 
     private void StartFly(PerchSurface target, double targetX)
     {
+        _parked = false;
         targetX = ClampCenter(targetX, target);
         _flyTarget = target;
         _flyTargetX = targetX;
@@ -731,6 +761,7 @@ public sealed class AutonomousPetBrain
 
     private void LandOn(PerchSurface s)
     {
+        _parked = false;
         // 记录落地冲击速度，供 MakeResult 在落地那一帧输出 JustLanded 与真实冲击速度。
         _landImpactVx = _vx;
         _landImpactVy = _vy;

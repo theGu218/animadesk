@@ -173,7 +173,7 @@ public partial class MainWindow : Window
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
         _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, _settings.WindowPerchEnabled);
-        // 初始尚未绑定平台，复用轻放判定吸附近处的落脚点，记忆位置在半空时自然下落。
+        // 初始尚未绑定平台，复用轻放判定吸附近处的落脚点，记忆位置在空白处时保持原位。
         _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
@@ -459,6 +459,8 @@ public partial class MainWindow : Window
         double elapsedMs = Math.Max(0.1, Stopwatch.GetElapsedTime(_lastDragTime, now).TotalMilliseconds);
         var velocity = (cursor - _lastDragCursor) * (1000.0 / elapsedMs);
         _dragVelocity += (velocity - _dragVelocity) * (1 - Math.Exp(-elapsedMs / DragSmoothingMs));
+        if (elapsedMs >= 120 && cursor == _lastDragCursor)
+            _dragVelocity = default; // 停顿后松手，清除上一次快速拖动的惯性。
         _lastDragTime = now;
         _lastDragCursor = cursor;
 
