@@ -10,6 +10,8 @@ obj/
 # 私人与未确认公开发布授权的角色图像素材（按协作约定不进入代码仓库）
 characters/*/spritesheet.png
 characters/*/spritesheet.webp
+characters/*/animations/*.png
+characters/*/animations/*.webp
 characters/*/*.gif
 characters/*/*.mp4
 characters/*/*.webm

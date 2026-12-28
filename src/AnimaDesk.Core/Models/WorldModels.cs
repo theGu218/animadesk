@@ -82,7 +82,16 @@ public enum PetBehaviorPhase
     WingCatch,
 
     /// <summary>正被用户鼠标抓起悬空拖动。</summary>
-    Dragged
+    Dragged,
+
+    /// <summary>蜷尾巴睡觉/打盹中（完全安静，点一下或右键叫醒）。</summary>
+    Sleep,
+
+    /// <summary>坐在窗口上沿悠闲晃腿。</summary>
+    Sit,
+
+    /// <summary>专注陪伴活动（如捧书看书、敲代码）。</summary>
+    Activity
 }
 
 /// <summary>
@@ -105,7 +114,7 @@ public readonly record struct PetBodyState(
 }
 
 /// <summary>
-/// 自主行为大脑单帧推进后的输出指令（纯数据，WPF 层只管按此移动窗口与切换动画）。
+/// 自主行为大脑单帧推进后的输出指令（纯数据，WPF 层只管按此移动窗口、切换动画与驱动生命感微动）。
 /// </summary>
 public readonly record struct BehaviorStepResult(
     double Left,
@@ -115,4 +124,7 @@ public readonly record struct BehaviorStepResult(
     bool RestartAnimation,
     bool AllowGaze,
     bool AllowBlink,
-    long? PerchedSurfaceId);
+    long? PerchedSurfaceId,
+    double VelocityX = 0.0,
+    double VelocityY = 0.0,
+    bool JustLanded = false);

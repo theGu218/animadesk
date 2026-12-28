@@ -17,8 +17,11 @@ public sealed class PetSettings
     /// <summary>是否开启 16 方向眼神跟随鼠标。</summary>
     public bool GazeFollowEnabled { get; set; } = true;
 
-    /// <summary>是否允许停靠在其他软件窗口上沿（第 2 块启用）。</summary>
+    /// <summary>是否允许停靠在其他软件窗口上沿。</summary>
     public bool WindowPerchEnabled { get; set; } = true;
+
+    /// <summary>是否允许在活泼模式下自主主动乱飞（关掉后仍保留窗口消失/高空松手时的扑翅救场）。</summary>
+    public bool AllowRandomFlight { get; set; } = true;
 
     /// <summary>是否开启窗口鼠标穿透（开启后可从托盘菜单恢复）。</summary>
     public bool ClickThroughEnabled { get; set; } = false;

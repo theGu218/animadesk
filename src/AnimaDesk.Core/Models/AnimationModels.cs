@@ -16,7 +16,17 @@ public enum PetActionState
     WaitConfirm,
     Think,
     Review,
-    Notify
+    Notify,
+    /// <summary>专属展翅持续飞行/滑翔动作（未配外挂图时自动回退 DragHover）。</summary>
+    Fly,
+    /// <summary>坐在窗口上沿晃腿。</summary>
+    SitDangle,
+    /// <summary>蜷尾巴打盹/睡觉。</summary>
+    Sleep,
+    /// <summary>捧书安静看书。</summary>
+    ReadBook,
+    /// <summary>敲代码陪伴学习/工作。</summary>
+    Coding
 }
 
 /// <summary>
@@ -34,6 +44,15 @@ public enum CompanionMode
 public readonly record struct GridCoord(int Row, int Column);
 
 /// <summary>
+/// 支持多图集/外挂动作条带的帧引用：Sheet 为 null 或空串表示主 spritesheet，
+/// 非空表示角色目录下的相对路径（例如 animations/fly.png）。
+/// </summary>
+public readonly record struct SpriteFrameRef(string? Sheet, int Row, int Column)
+{
+    public GridCoord Coord => new(Row, Column);
+}
+
+/// <summary>
 /// 单个动画帧：指定精灵图位置与停留毫秒数。
 /// </summary>
 public sealed class SpriteFrameSpec
@@ -43,14 +62,31 @@ public sealed class SpriteFrameSpec
     public int DurationMs { get; set; } = 150;
 
     public GridCoord ToCoord() => new(Row, Column);
+    public SpriteFrameRef ToFrameRef(string? sheet) => new(string.IsNullOrWhiteSpace(sheet) ? null : sheet, Row, Column);
 }
 
 /// <summary>
-/// 一组连续动画的描述（是否循环 + 逐帧列表）。
+/// 一组连续动画的描述（是否循环 + 逐帧列表 + 可选外挂条带图集覆盖）。
 /// </summary>
 public sealed class SpriteAnimationSpec
 {
     public bool Loop { get; set; }
+
+    /// <summary>可选外挂图像相对路径（例如 animations/fly.png）；留空表示使用主 spritesheet。</summary>
+    public string? Sheet { get; set; }
+
+    /// <summary>外挂图的网格列数；留空时按主清单 Columns 或帧最大列自动推断。</summary>
+    public int? Columns { get; set; }
+
+    /// <summary>外挂图的网格行数；留空时按主清单 Rows 或帧最大行自动推断。</summary>
+    public int? Rows { get; set; }
+
+    /// <summary>外挂图的单格像素宽度；留空时继承主清单 CellWidth。</summary>
+    public int? CellWidth { get; set; }
+
+    /// <summary>外挂图的单格像素高度；留空时继承主清单 CellHeight。</summary>
+    public int? CellHeight { get; set; }
+
     public List<SpriteFrameSpec> Frames { get; set; } = new();
 }
 

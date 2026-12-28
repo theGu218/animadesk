@@ -68,9 +68,21 @@ public sealed class CharacterManifest
         {
             if (anim.Frames.Count == 0)
                 throw new InvalidDataException($"动画 {state} 的帧列表为空。");
+
+            bool isExternal = !string.IsNullOrWhiteSpace(anim.Sheet);
+            int maxRows = anim.Rows ?? (isExternal ? anim.Frames.Max(f => f.Row) + 1 : Rows);
+            int maxCols = anim.Columns ?? (isExternal ? anim.Frames.Max(f => f.Column) + 1 : Columns);
+            int cellW = anim.CellWidth ?? CellWidth;
+            int cellH = anim.CellHeight ?? CellHeight;
+
+            if (maxRows <= 0 || maxCols <= 0 || cellW <= 0 || cellH <= 0)
+                throw new InvalidDataException($"动画 {state} 的网格或单格尺寸配置非法。");
+
             foreach (var f in anim.Frames)
             {
-                ValidateCell(f.Row, f.Column, state.ToString());
+                if (f.Row < 0 || f.Row >= maxRows || f.Column < 0 || f.Column >= maxCols)
+                    throw new InvalidDataException(
+                        $"{state} 网格坐标越界: ({f.Row}, {f.Column})，范围应为 0..{maxRows - 1}, 0..{maxCols - 1}。");
                 if (f.DurationMs <= 0)
                     throw new InvalidDataException($"动画 {state} 存在非法帧时长: {f.DurationMs}ms。");
             }
