@@ -18,6 +18,7 @@ internal sealed class TrayIconService : IDisposable
     private readonly Forms.ToolStripMenuItem _showHideItem;
     private readonly Forms.ToolStripMenuItem _livelyItem;
     private readonly Forms.ToolStripMenuItem _quietItem;
+    private readonly Forms.ToolStripMenuItem _perchItem;
     private readonly Forms.ToolStripMenuItem _gazeItem;
     private readonly Forms.ToolStripMenuItem _clickThroughItem;
     private readonly Forms.ToolStripMenuItem _scaleSmallItem;
@@ -26,6 +27,7 @@ internal sealed class TrayIconService : IDisposable
 
     public event Action? ToggleVisibilityRequested;
     public event Action<CompanionMode>? ModeChanged;
+    public event Action<bool>? WindowPerchToggled;
     public event Action<bool>? GazeFollowToggled;
     public event Action<bool>? ClickThroughToggled;
     public event Action<double>? ScaleSelected;
@@ -41,6 +43,9 @@ internal sealed class TrayIconService : IDisposable
 
         _livelyItem = new Forms.ToolStripMenuItem("活泼自由模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Lively));
         _quietItem = new Forms.ToolStripMenuItem("安静陪伴模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Quiet));
+
+        _perchItem = new Forms.ToolStripMenuItem("允许停在窗口上沿") { CheckOnClick = true };
+        _perchItem.Click += (_, _) => WindowPerchToggled?.Invoke(_perchItem.Checked);
 
         _gazeItem = new Forms.ToolStripMenuItem("眼神跟随鼠标") { CheckOnClick = true };
         _gazeItem.Click += (_, _) => GazeFollowToggled?.Invoke(_gazeItem.Checked);
@@ -63,6 +68,7 @@ internal sealed class TrayIconService : IDisposable
             _livelyItem,
             _quietItem,
             new Forms.ToolStripSeparator(),
+            _perchItem,
             _gazeItem,
             _clickThroughItem,
             scaleMenu,
@@ -103,6 +109,7 @@ internal sealed class TrayIconService : IDisposable
         _showHideItem.Text = isPetVisible ? "隐藏桌宠" : "显示桌宠";
         _livelyItem.Checked = settings.Mode == CompanionMode.Lively;
         _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
+        _perchItem.Checked = settings.WindowPerchEnabled;
         _gazeItem.Checked = settings.GazeFollowEnabled;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 
