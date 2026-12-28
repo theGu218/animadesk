@@ -1,5 +1,7 @@
 namespace AnimaDesk.Core.Models;
 
+public enum ActivityFrequency { Relaxed, Moderate, Energetic }
+
 /// <summary>
 /// 用户的本地桌宠偏好设置（保存在 %APPDATA%\AnimaDesk\settings.json，不进入代码仓库）。
 /// </summary>
@@ -13,6 +15,9 @@ public sealed class PetSettings
 
     /// <summary>陪伴模式：默认活泼自由。</summary>
     public CompanionMode Mode { get; set; } = CompanionMode.Lively;
+
+    /// <summary>原地动作与自主移动的决策间隔，独立于陪伴模式。</summary>
+    public ActivityFrequency Frequency { get; set; } = ActivityFrequency.Moderate;
 
     /// <summary>是否开启 16 方向眼神跟随鼠标。</summary>
     public bool GazeFollowEnabled { get; set; } = true;
@@ -36,6 +41,9 @@ public sealed class PetSettings
     /// <summary>归一化并钳制越界参数，避免手改配置导致显示异常。</summary>
     public void Normalize()
     {
+        if (!Enum.IsDefined(Frequency))
+            Frequency = ActivityFrequency.Moderate;
+
         if (double.IsNaN(Scale) || double.IsInfinity(Scale))
             Scale = 1.0;
         Scale = Math.Clamp(Scale, MinScale, MaxScale);

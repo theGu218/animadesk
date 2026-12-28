@@ -10,6 +10,13 @@ namespace AnimaDesk.App.Services;
 /// </summary>
 internal sealed class TrayIconService : IDisposable
 {
+    internal static readonly (ActivityFrequency Frequency, string Label)[] FrequencyOptions =
+    [
+        (ActivityFrequency.Relaxed, "佛系（35–70 秒）"),
+        (ActivityFrequency.Moderate, "适中（18–35 秒）"),
+        (ActivityFrequency.Energetic, "活泼（8–15 秒）")
+    ];
+    private readonly Dictionary<ActivityFrequency, Forms.ToolStripMenuItem> _frequencies = new();
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Forms.ContextMenuStrip _menu;
     private readonly Icon _ownedIcon;
@@ -30,6 +37,7 @@ internal sealed class TrayIconService : IDisposable
     public event Action? ToggleVisibilityRequested;
     public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
+    public event Action<ActivityFrequency>? FrequencyChanged;
     public event Action<bool>? WindowPerchToggled;
     public event Action<bool>? RandomFlightToggled;
     public event Action<bool>? GazeFollowToggled;
@@ -48,6 +56,14 @@ internal sealed class TrayIconService : IDisposable
 
         _livelyItem = new Forms.ToolStripMenuItem("活泼自由模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Lively));
         _quietItem = new Forms.ToolStripMenuItem("安静陪伴模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Quiet));
+
+        var frequencyMenu = new Forms.ToolStripMenuItem("活跃频率");
+        foreach (var (frequency, label) in FrequencyOptions)
+        {
+            var item = new Forms.ToolStripMenuItem(label, null, (_, _) => FrequencyChanged?.Invoke(frequency));
+            _frequencies.Add(frequency, item);
+            frequencyMenu.DropDownItems.Add(item);
+        }
 
         _perchItem = new Forms.ToolStripMenuItem("允许停在窗口上沿") { CheckOnClick = true };
         _perchItem.Click += (_, _) => WindowPerchToggled?.Invoke(_perchItem.Checked);
@@ -76,6 +92,7 @@ internal sealed class TrayIconService : IDisposable
             new Forms.ToolStripSeparator(),
             _livelyItem,
             _quietItem,
+            frequencyMenu,
             new Forms.ToolStripSeparator(),
             _perchItem,
             _randomFlightItem,
@@ -120,6 +137,8 @@ internal sealed class TrayIconService : IDisposable
         _sleepItem.Text = isSleeping ? "叫醒她" : "哄她睡觉";
         _livelyItem.Checked = settings.Mode == CompanionMode.Lively;
         _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
+        foreach (var (frequency, item) in _frequencies)
+            item.Checked = frequency == settings.Frequency;
         _perchItem.Checked = settings.WindowPerchEnabled;
         _randomFlightItem.Checked = settings.AllowRandomFlight;
         _gazeItem.Checked = settings.GazeFollowEnabled;

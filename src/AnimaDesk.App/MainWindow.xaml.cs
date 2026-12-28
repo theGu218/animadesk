@@ -66,6 +66,7 @@ public partial class MainWindow : Window
     private readonly MenuItem _menuSleep;
     private readonly MenuItem _menuLively;
     private readonly MenuItem _menuQuiet;
+    private readonly Dictionary<ActivityFrequency, MenuItem> _frequencies = new();
     private readonly MenuItem _menuPerch;
     private readonly MenuItem _menuRandomFlight;
     private readonly MenuItem _menuGaze;
@@ -130,6 +131,7 @@ public partial class MainWindow : Window
         _trayService = new TrayIconService($"AnimaDesk - {_manifest.Name}", trayIcon);
         _trayService.ToggleVisibilityRequested += () => Dispatcher.Invoke(ToggleVisibility);
         _trayService.ToggleSleepRequested += () => Dispatcher.Invoke(ToggleSleep);
+        _trayService.FrequencyChanged += value => Dispatcher.Invoke(() => SetFrequency(value));
         _trayService.ModeChanged += mode => Dispatcher.Invoke(() => SetCompanionMode(mode));
         _trayService.WindowPerchToggled += enabled => Dispatcher.Invoke(() => SetWindowPerch(enabled));
         _trayService.RandomFlightToggled += enabled => Dispatcher.Invoke(() => SetRandomFlight(enabled));
@@ -175,6 +177,7 @@ public partial class MainWindow : Window
         _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, _settings.WindowPerchEnabled);
         // 初始尚未绑定平台，复用轻放判定吸附近处的落脚点，记忆位置在空白处时保持原位。
         _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
+        _brain.SetFrequency(_settings.Frequency);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
     }
@@ -622,6 +625,15 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(lively);
         menu.Items.Add(quiet);
+        var frequencyMenu = new MenuItem { Header = "活跃频率" };
+        foreach (var (frequency, label) in TrayIconService.FrequencyOptions)
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true };
+            item.Click += (_, _) => SetFrequency(frequency);
+            _frequencies.Add(frequency, item);
+            frequencyMenu.Items.Add(item);
+        }
+        menu.Items.Add(frequencyMenu);
         menu.Items.Add(new Separator());
         menu.Items.Add(perch);
         menu.Items.Add(randomFlight);
@@ -735,6 +747,8 @@ public partial class MainWindow : Window
         _menuSleep.Header = sleeping ? "叫醒她" : "哄她睡觉";
         _menuLively.IsChecked = _settings.Mode == CompanionMode.Lively;
         _menuQuiet.IsChecked = _settings.Mode == CompanionMode.Quiet;
+        foreach (var (frequency, item) in _frequencies)
+            item.IsChecked = frequency == _settings.Frequency;
         _menuPerch.IsChecked = _settings.WindowPerchEnabled;
         _menuRandomFlight.IsChecked = _settings.AllowRandomFlight;
         _menuGaze.IsChecked = _settings.GazeFollowEnabled;
@@ -745,6 +759,14 @@ public partial class MainWindow : Window
         _menuScaleLarge.IsChecked = Math.Abs(_settings.Scale - 1.35) < 0.05;
 
         _trayService.SyncState(_settings, IsVisible, sleeping);
+    }
+
+    private void SetFrequency(ActivityFrequency value)
+    {
+        _settings.Frequency = value;
+        _brain?.SetFrequency(value);
+        SaveSettingsSafe();
+        SyncMenus();
     }
 
     private void SetCompanionMode(CompanionMode mode)

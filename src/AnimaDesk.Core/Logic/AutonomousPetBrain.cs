@@ -55,6 +55,7 @@ public sealed class AutonomousPetBrain
     private CompanionMode _lastMode = CompanionMode.Lively;
     private PetActionState _currentAnim = PetActionState.Idle;
 
+    private ActivityFrequency _frequency = ActivityFrequency.Moderate;
     private double _decisionMs;   // Idle 自主决策倒计时
     private double _fallMs;       // Fall 阶段已下落时长
     private double _walkTargetX;  // 散步目标中心 X
@@ -117,7 +118,7 @@ public sealed class AutonomousPetBrain
         _width = SanitizePositive(width, 192.0);
         _height = SanitizePositive(height, 208.0);
         _random = random ?? new Random();
-        _decisionMs = RollIdleInterval(CompanionMode.Lively);
+        _decisionMs = RollIdleInterval();
     }
 
     /// <summary>
@@ -438,7 +439,7 @@ public sealed class AutonomousPetBrain
         }
         else
         {
-            _decisionMs = RollIdleInterval(CompanionMode.Lively); // 继续待机一轮
+            _decisionMs = RollIdleInterval(); // 继续待机一轮
         }
     }
 
@@ -688,7 +689,7 @@ public sealed class AutonomousPetBrain
         _phase = PetBehaviorPhase.Idle;
         _vx = 0.0;
         _vy = 0.0;
-        _decisionMs = RollIdleInterval(_lastMode);
+        _decisionMs = RollIdleInterval();
     }
 
     private void EnterFall(double vx, double vy)
@@ -850,10 +851,24 @@ public sealed class AutonomousPetBrain
     private PetActionState PickLivelyEmote()
         => LivelyEmotes[(int)(_random.NextDouble() * LivelyEmotes.Length)];
 
-    private double RollIdleInterval(CompanionMode mode)
-        => mode == CompanionMode.Quiet
-            ? 22000.0 + _random.NextDouble() * 18000.0
-            : 4500.0 + _random.NextDouble() * 5000.0;
+    public void SetFrequency(ActivityFrequency frequency)
+    {
+        if (_frequency == frequency) return;
+        _frequency = frequency;
+        if (_phase == PetBehaviorPhase.Idle)
+            _decisionMs = RollIdleInterval();
+    }
+
+    private double RollIdleInterval()
+    {
+        var (min, max) = _frequency switch
+        {
+            ActivityFrequency.Relaxed => (35, 70),
+            ActivityFrequency.Energetic => (8, 15),
+            _ => (18, 35)
+        };
+        return 1000 * (min + _random.NextDouble() * (max - min));
+    }
 
     // ---------- 几何与平台辅助 ----------
 

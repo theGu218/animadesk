@@ -893,6 +893,7 @@ public static class Program
                 {
                     Scale = 1.5,
                     Mode = CompanionMode.Quiet,
+                    Frequency = ActivityFrequency.Relaxed,
                     GazeFollowEnabled = false,
                     WindowPerchEnabled = false,
                     ClickThroughEnabled = true,
@@ -905,6 +906,7 @@ public static class Program
 
                 var loaded = store.Load();
                 Eq(1.5, loaded.Scale, "重载 Scale");
+                Eq(ActivityFrequency.Relaxed, loaded.Frequency, "重载频率档位");
                 Eq(CompanionMode.Quiet, loaded.Mode, "重载 Mode");
                 True(!loaded.GazeFollowEnabled, "重载 GazeFollowEnabled");
                 True(!loaded.WindowPerchEnabled, "重载 WindowPerchEnabled");
@@ -1014,7 +1016,7 @@ public static class Program
         AutonomousPetBrain brain, WorldSnapshot world, long fromId, long toId)
     {
         long? prev = brain.Body.PerchedSurfaceId;
-        for (int i = 0; i < 900; i++)
+        for (int i = 0; i < 2500; i++) // 覆盖适中档最长 35 秒等待及跨屏时间
         {
             brain.Step(16, world, CompanionMode.Lively, true);
             var now = brain.Body.PerchedSurfaceId;
@@ -1230,6 +1232,40 @@ public static class Program
             True(b.Body.CenterX >= 1000, "落在移动后的窗口");
         });
 
+        Run("默认适中档等待 18 秒才首次决策", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new ScriptedRandom());
+            LandOn(b, floor, world, true, 560);
+            for (int i = 0; i < 179; i++)
+                Eq(PetBehaviorPhase.Idle, b.Step(100, world, CompanionMode.Quiet, true).Phase, "不能提前触发");
+            Eq(PetBehaviorPhase.Emote, b.Step(100, world, CompanionMode.Quiet, true).Phase, "按时触发");
+        });
+
+        Run("三档活跃频率在上下界内触发，切档重置当前倒计时", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            foreach (var (frequency, min, max) in new[]
+            {
+                (ActivityFrequency.Relaxed, 35, 70),
+                (ActivityFrequency.Moderate, 18, 35),
+                (ActivityFrequency.Energetic, 8, 15)
+            })
+            foreach (var sample in new[] { 0.0, 0.999999 })
+            {
+                var b = NewBrain(new ScriptedRandom(0, 0, 0, sample));
+                b.BeginDrag(400, floor.TopY - 208 * AutonomousPetBrain.FootRatio);
+                b.EndDrag(world, true);
+                b.SetFrequency(frequency == ActivityFrequency.Relaxed ? ActivityFrequency.Energetic : ActivityFrequency.Relaxed);
+                b.Step(80, world, CompanionMode.Quiet, true);
+                b.SetFrequency(frequency);
+                int ticks = (sample == 0 ? min : max) * 10;
+                for (int i = 1; i < ticks; i++)
+                    Eq(PetBehaviorPhase.Idle, b.Step(100, world, CompanionMode.Quiet, true).Phase, "切档后不能提前");
+                Eq(PetBehaviorPhase.Emote, b.Step(100, world, CompanionMode.Quiet, true).Phase, "触发安静动作");
+            }
+        });
+
         Run("拖拽轻放：脚底贴近平台且速度不大时 EndDrag 直接吸附落台回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
@@ -1412,7 +1448,7 @@ public static class Program
         Run("单帧步长钳制到 100ms：超大 deltaMs 不穿模", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
-            var b = NewBrain(new Random(15));
+            var b = NewBrain(new ScriptedRandom()); // 确定性选择散步，避免依赖随机等待次数
             LandOn(b, floor, world, true, 300, CompanionMode.Lively);
             // 等到进入 Walk
             bool walking = false;
