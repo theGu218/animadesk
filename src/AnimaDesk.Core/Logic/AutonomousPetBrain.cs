@@ -52,7 +52,7 @@ public sealed class AutonomousPetBrain
     private CompanionMode _lastMode = CompanionMode.Lively;
     private PetActionState _currentAnim = PetActionState.Idle;
 
-    private ActivityFrequency _frequency = ActivityFrequency.Moderate;
+    private (int Min, int Max) _idleSeconds = PresetRange(ActivityFrequency.Moderate);
     private double _decisionMs;   // Idle 自主决策倒计时
     private double _fallMs;       // Fall 阶段已下落时长
     private double _walkTargetX;  // 散步目标中心 X
@@ -1040,24 +1040,36 @@ public sealed class AutonomousPetBrain
         }
     }
 
-    public void SetFrequency(ActivityFrequency frequency)
+    private static (int Min, int Max) PresetRange(ActivityFrequency frequency) => frequency switch
     {
-        if (_frequency == frequency) return;
-        _frequency = frequency;
+        ActivityFrequency.Relaxed => (35, 70),
+        ActivityFrequency.Energetic => (8, 15),
+        ActivityFrequency.VeryEnergetic => (3, 6),
+        ActivityFrequency.Custom => (PetSettings.DefaultIdleMin, PetSettings.DefaultIdleMax),
+        _ => (18, 35)
+    };
+
+    public void SetFrequency(ActivityFrequency frequency) => SetIdleRange(PresetRange(frequency));
+
+    // 面板和快捷菜单使用同一份设置。无效输入不打断当前有效的倒计时。
+    public void SetFrequency(PetSettings settings)
+    {
+        if (settings.Frequency != ActivityFrequency.Custom)
+            SetFrequency(settings.Frequency);
+        else if (PetSettings.ValidIdleRange(settings.CustomIdleMinSeconds, settings.CustomIdleMaxSeconds))
+            SetIdleRange((settings.CustomIdleMinSeconds, settings.CustomIdleMaxSeconds));
+    }
+
+    private void SetIdleRange((int Min, int Max) seconds)
+    {
+        if (_idleSeconds == seconds) return;
+        _idleSeconds = seconds;
         if (_phase == PetBehaviorPhase.Idle)
             _decisionMs = RollIdleInterval();
     }
 
     private double RollIdleInterval()
-    {
-        var (min, max) = _frequency switch
-        {
-            ActivityFrequency.Relaxed => (35, 70),
-            ActivityFrequency.Energetic => (8, 15),
-            _ => (18, 35)
-        };
-        return 1000 * (min + _random.NextDouble() * (max - min));
-    }
+        => 1000 * (_idleSeconds.Min + _random.NextDouble() * (_idleSeconds.Max - _idleSeconds.Min));
 
     // ---------- 几何与平台辅助 ----------
 

@@ -24,8 +24,16 @@ internal sealed class TrayIconService : IDisposable
     [
         (ActivityFrequency.Relaxed, "佛系（35–70 秒）"),
         (ActivityFrequency.Moderate, "适中（18–35 秒）"),
-        (ActivityFrequency.Energetic, "活泼（8–15 秒）")
+        (ActivityFrequency.Energetic, "活泼（8–15 秒）"),
+        (ActivityFrequency.VeryEnergetic, "非常活泼（3–6 秒）"),
+        (ActivityFrequency.Custom, "自定义")
     ];
+
+    internal static string CustomFrequencyLabel(PetSettings settings)
+        => settings.CustomIdleMinSeconds == settings.CustomIdleMaxSeconds
+            ? $"自定义（{settings.CustomIdleMinSeconds} 秒）"
+            : $"自定义（{settings.CustomIdleMinSeconds}–{settings.CustomIdleMaxSeconds} 秒）";
+
     private readonly Dictionary<ActivityFrequency, Forms.ToolStripMenuItem> _frequencies = new();
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Forms.ContextMenuStrip _menu;
@@ -159,6 +167,7 @@ internal sealed class TrayIconService : IDisposable
         _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
         foreach (var (frequency, item) in _frequencies)
             item.Checked = frequency == settings.Frequency;
+        _frequencies[ActivityFrequency.Custom].Text = CustomFrequencyLabel(settings);
         foreach (var (mode, item) in _parkingModes)
             item.Checked = mode == settings.Parking;
         _perchItem.Checked = settings.WindowPerchEnabled;

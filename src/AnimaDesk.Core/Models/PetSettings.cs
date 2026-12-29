@@ -1,6 +1,6 @@
 namespace AnimaDesk.Core.Models;
 
-public enum ActivityFrequency { Relaxed, Moderate, Energetic }
+public enum ActivityFrequency { Relaxed, Moderate, Energetic, VeryEnergetic, Custom }
 
 public enum ParkingMode { FreeHover, StandInPlace }
 
@@ -23,6 +23,16 @@ public sealed class PetSettings
 
     /// <summary>原地动作与自主移动的决策间隔，独立于陪伴模式。</summary>
     public ActivityFrequency Frequency { get; set; } = ActivityFrequency.Moderate;
+
+    public const int MinIdleSeconds = 2;
+    public const int MaxIdleSeconds = 120;
+    public const int DefaultIdleMin = 3;
+    public const int DefaultIdleMax = 8;
+    public int CustomIdleMinSeconds { get; set; } = DefaultIdleMin;
+    public int CustomIdleMaxSeconds { get; set; } = DefaultIdleMax;
+
+    public static bool ValidIdleRange(int min, int max)
+        => min >= MinIdleSeconds && min <= max && max <= MaxIdleSeconds;
 
     /// <summary>是否开启 16 方向眼神跟随鼠标。</summary>
     public bool GazeFollowEnabled { get; set; } = true;
@@ -64,6 +74,11 @@ public sealed class PetSettings
             Parking = ParkingMode.FreeHover;
         if (!Enum.IsDefined(Frequency))
             Frequency = ActivityFrequency.Moderate;
+        if (!ValidIdleRange(CustomIdleMinSeconds, CustomIdleMaxSeconds))
+        {
+            CustomIdleMinSeconds = DefaultIdleMin;
+            CustomIdleMaxSeconds = DefaultIdleMax;
+        }
 
         if (double.IsNaN(Scale) || double.IsInfinity(Scale))
             Scale = 1.0;

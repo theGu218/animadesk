@@ -185,7 +185,7 @@ public partial class MainWindow : Window
             _brain.SetParkingMode(_settings.Parking, _lastWorld, _settings.WindowPerchEnabled);
         else
             _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
-        _brain.SetFrequency(_settings.Frequency);
+        _brain.SetFrequency(_settings);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
     }
@@ -779,6 +779,7 @@ public partial class MainWindow : Window
         _menuQuiet.IsChecked = _settings.Mode == CompanionMode.Quiet;
         foreach (var (frequency, item) in _frequencies)
             item.IsChecked = frequency == _settings.Frequency;
+        _frequencies[ActivityFrequency.Custom].Header = TrayIconService.CustomFrequencyLabel(_settings);
         foreach (var (mode, item) in _parkingModes)
             item.IsChecked = mode == _settings.Parking;
         _menuPerch.IsChecked = _settings.WindowPerchEnabled;
@@ -811,7 +812,7 @@ public partial class MainWindow : Window
     private void SetFrequency(ActivityFrequency value)
     {
         _settings.Frequency = value;
-        _brain?.SetFrequency(value);
+        _brain?.SetFrequency(_settings);
         SaveSettingsSafe();
         SyncMenus();
     }

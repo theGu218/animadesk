@@ -959,6 +959,26 @@ public static class Program
                 Eq(0, Directory.GetFiles(root, "*.tmp").Length, "不应残留临时文件");
             });
 
+            Run("自定义待机秒数保存、校验上下限，旧档位继续生效", () =>
+            {
+                var path = Path.Combine(root, "custom-frequency.json");
+                var store = new SettingsStore(path);
+                File.WriteAllText(path, """{"Frequency":"Custom","CustomIdleMinSeconds":7,"CustomIdleMaxSeconds":7}""");
+                var settings = store.Load();
+                Eq("Custom", settings.Frequency.ToString(), "识别自定义频率");
+                store.Save(settings);
+                using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                Eq(7, saved.RootElement.GetProperty("CustomIdleMinSeconds").GetInt32(), "相等值可保存");
+                Eq(7, saved.RootElement.GetProperty("CustomIdleMaxSeconds").GetInt32(), "固定时长可保存");
+                True(PetSettings.ValidIdleRange(2, 120), "两端可取");
+                True(!PetSettings.ValidIdleRange(1, 12) && !PetSettings.ValidIdleRange(2, 121) &&
+                    !PetSettings.ValidIdleRange(8, 3), "拒绝越界和倒置");
+                settings.CustomIdleMaxSeconds = 2;
+                settings.Normalize();
+                Eq(PetSettings.DefaultIdleMin, settings.CustomIdleMinSeconds, "错误输入成对恢复下界");
+                Eq(PetSettings.DefaultIdleMax, settings.CustomIdleMaxSeconds, "错误输入成对恢复上界");
+            });
+
             Run("停放模式随设置保存，升级旧文件保留频率、飞行和停靠偏好", () =>
             {
                 string path = Path.Combine(root, "parking.json");
@@ -1302,14 +1322,15 @@ public static class Program
             Eq(PetBehaviorPhase.Emote, b.Step(100, world, CompanionMode.Quiet, true).Phase, "按时触发");
         });
 
-        Run("三档活跃频率在上下界内触发，切档重置当前倒计时", () =>
+        Run("四档活跃频率在上下界内触发，切档重置当前倒计时", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
             foreach (var (frequency, min, max) in new[]
             {
                 (ActivityFrequency.Relaxed, 35, 70),
                 (ActivityFrequency.Moderate, 18, 35),
-                (ActivityFrequency.Energetic, 8, 15)
+                (ActivityFrequency.Energetic, 8, 15),
+                (ActivityFrequency.VeryEnergetic, 3, 6)
             })
             foreach (var sample in new[] { 0.0, 0.999999 })
             {
@@ -1324,6 +1345,28 @@ public static class Program
                     Eq(PetBehaviorPhase.Idle, b.Step(100, world, CompanionMode.Quiet, true).Phase, "切档后不能提前");
                 Eq(PetBehaviorPhase.Emote, b.Step(100, world, CompanionMode.Quiet, true).Phase, "触发安静动作");
             }
+        });
+
+        Run("自定义固定间隔在阅读结束后生效，重复同步或无效输入不重置", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain(new ScriptedRandom());
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var set = AnimSet(PetActionState.Think, PetActionState.ReadBook);
+            var settings = new PetSettings { Frequency = ActivityFrequency.Custom, CustomIdleMinSeconds = 2, CustomIdleMaxSeconds = 2 };
+            BehaviorStepResult Tick() => b.Step(100, world, CompanionMode.Quiet, true, false, set);
+            b.NotifyOneShotStarted(PetActionState.ReadBook);
+            Tick();
+            b.SetFrequency(settings);
+            for (int i = 0; i < 60; i++) Eq(PetBehaviorPhase.Activity, Tick().Phase, "保留在读内容");
+            b.NotifyOneShotCompleted();
+            for (int i = 1; i < 20; i++)
+            {
+                if (i == 5) b.SetFrequency(settings);
+                if (i == 10) { settings.CustomIdleMaxSeconds = 1; b.SetFrequency(settings); }
+                Eq(PetBehaviorPhase.Idle, Tick().Phase, "不提前触发");
+            }
+            Eq(PetActionState.Think, Tick().RequestedAnimation, "2 秒准时触发");
         });
 
         Run("轻放后悬停沿用拖拽时的 Fly，触摸结束后返回 Fly，素材缺失则待机", () =>
