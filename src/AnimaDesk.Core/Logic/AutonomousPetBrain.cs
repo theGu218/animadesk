@@ -780,7 +780,10 @@ public sealed class AutonomousPetBrain
         _left = ClampCenter(CenterX, s) - _width * 0.5;
         _prevPerchLeft = s.Left;
         _prevPerchTopY = s.TopY;
-        EnterIdle();
+        if (_currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
+            EnterEmote(PetActionState.Land, 800);
+        else
+            EnterIdle();
     }
 
     // ---------- 自主决策辅助 ----------

@@ -152,6 +152,39 @@
         { "row": 0, "column": 0, "durationMs": 35 }
       ]
     },
+    "Land": {
+      "loop": false,
+      "sheet": "animations/fold.png",
+      "columns": 6, "rows": 3,
+      "landingFrames": [
+        7, 4, 2, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 10, 10, 10, 8,
+        6, 3, 2, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10,
+        8, 5, 3, 1, 0, 0, 0, 1, 2, 2, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10,
+        7, 4, 2, 0, 0, 0, 0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 10, 10, 10, 9,
+        6, 4, 2, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10,
+        8, 5, 3, 1, 0, 0, 0, 1, 2, 2, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10
+      ],
+      "frames": [
+        { "row": 0, "column": 0, "durationMs": 33 },
+        { "row": 0, "column": 1, "durationMs": 33 },
+        { "row": 0, "column": 2, "durationMs": 33 },
+        { "row": 0, "column": 3, "durationMs": 33 },
+        { "row": 0, "column": 4, "durationMs": 33 },
+        { "row": 0, "column": 5, "durationMs": 33 },
+        { "row": 1, "column": 0, "durationMs": 33 },
+        { "row": 1, "column": 1, "durationMs": 33 },
+        { "row": 1, "column": 2, "durationMs": 33 },
+        { "row": 1, "column": 3, "durationMs": 33 },
+        { "row": 1, "column": 4, "durationMs": 40 },
+        { "row": 1, "column": 5, "durationMs": 40 },
+        { "row": 2, "column": 0, "durationMs": 40 },
+        { "row": 2, "column": 1, "durationMs": 40 },
+        { "row": 2, "column": 2, "durationMs": 40 },
+        { "row": 2, "column": 3, "durationMs": 40 },
+        { "row": 2, "column": 4, "durationMs": 40 },
+        { "row": 2, "column": 5, "durationMs": 40 }
+      ]
+    },
     "Idle": {
       "loop": true,
       "frames": [

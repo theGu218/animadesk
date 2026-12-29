@@ -28,7 +28,9 @@ public enum PetActionState
     /// <summary>敲代码陪伴学习/工作。</summary>
     Coding,
     /// <summary>飞行时覆盖眼部的透明眨眼层，独立于双翼循环。</summary>
-    FlyBlink
+    FlyBlink,
+    /// <summary>从当前翼角收翅落地。</summary>
+    Land
 }
 
 /// <summary>
@@ -73,6 +75,10 @@ public sealed class SpriteFrameSpec
 public sealed class SpriteAnimationSpec
 {
     public bool Loop { get; set; }
+
+    /// <summary>可选。每个 Fly 帧对应的收翅起始帧，来自该角色两张图集的翼形比对。</summary>
+    [System.Text.Json.Serialization.JsonInclude]
+    internal int[]? LandingFrames { get; set; }
 
     /// <summary>可选外挂图像相对路径（例如 animations/fly.png）；留空表示使用主 spritesheet。</summary>
     public string? Sheet { get; set; }

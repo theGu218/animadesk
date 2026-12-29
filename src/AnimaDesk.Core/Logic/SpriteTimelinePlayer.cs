@@ -82,7 +82,15 @@ public sealed class SpriteTimelinePlayer
         var resolved = ResolveState(state);
         if (resolved == CurrentState && !restartIfSame)
             return; // 保持当前进度
+        int start = 0;
+        if (resolved == PetActionState.Land && CurrentState == PetActionState.Fly &&
+            _manifest.Animations[resolved] is { LandingFrames: { } map } landing &&
+            map.Length == _manifest.Animations[CurrentState].Frames.Count &&
+            (uint)map[_frameIndex] < landing.Frames.Count)
+            start = map[_frameIndex];
+
         StartState(resolved);
+        _frameIndex = start;
     }
 
     // 语义回退链：命中清单直接播放；Fly 缺失时优先 DragHover，否则与其余缺失状态一律回退 Idle。

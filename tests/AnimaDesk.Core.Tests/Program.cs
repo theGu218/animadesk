@@ -141,7 +141,7 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(14, manifest.Animations.Count, "动画数量");
+            Eq(15, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq(120, fly.Frames.Count, "V3 完整循环");
             Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
@@ -149,6 +149,36 @@ public static class Program
             Eq(13, manifest.LookDirections.Count, "注视方向数量");
             True(manifest.Animations[PetActionState.Idle].Loop, "Idle 应为循环动画");
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
+        });
+
+        Run("落地收翅从振翅中最接近的角度起播，着陆后只触发一次", () =>
+        {
+            var land = PetActionState.Land;
+            var p = new SpriteTimelinePlayer(manifest);
+            foreach (var (time, start) in new[] { (135, 0), (536, 10) })
+            {
+                p.Play(PetActionState.Fly);
+                p.Advance(time);
+                p.Play(land);
+                Eq(start, p.CurrentFrameIndex, "匹配落地时翼角");
+                True(p.IsPlayingOneShot, "只收一次翅");
+                p.Advance(800);
+                Eq(PetActionState.Idle, p.CurrentState, "恢复站立");
+            }
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain();
+            var animations = AnimSet(PetActionState.Fly, PetActionState.Idle, land);
+            b.ForceFlyTo(floor, 1200);
+            int count = 0;
+            for (int i = 0; i < 230; i++)
+            {
+                var step = b.Step(16, world, CompanionMode.Lively, true, false, animations);
+                if (step.RequestedAnimation != land) continue;
+                True(step.JustLanded, "仅在接触平台时收翅");
+                count++;
+            }
+            Eq(1, count, "落地只请求一次收翅");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "动画丢失时超时恢复");
         });
 
         Run("Idle 为睁眼呼吸微动、Blink 为独立一次性眨眼", () =>

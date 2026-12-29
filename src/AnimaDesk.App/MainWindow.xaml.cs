@@ -320,7 +320,8 @@ public partial class MainWindow : Window
 
         // 飞行时只叠加眼部，振翅时间轴不重置，离开飞行状态立即撤掉覆盖层。
         bool flying = _player.CurrentState == PetActionState.Fly;
-        if (flying && _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
+        if ((flying || _player.CurrentState == PetActionState.Land) &&
+            _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
         {
             if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);
             if (_blinkController.Tick(deltaMs, !_flightEyes.IsPlayingOneShot))
