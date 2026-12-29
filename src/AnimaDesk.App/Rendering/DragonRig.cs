@@ -87,15 +87,15 @@ internal sealed partial class PoseRenderer
 
     private uint[]? _rising;
 
-    // 站坐过渡试验。头部独立对齐，衣袖与裙摆的中间姿势仍需细分。
+    // 用原画中的双手、裙角和鞋底作支点。手先撑住，膝盖收拢后裙摆向两边铺开。
     internal BitmapSource Seat(BitmapSource stand, BitmapSource seated, double progress)
     {
         if (progress <= 0) return stand;
         if (progress >= 1 || !SetPose(stand, seated)) return seated;
-        _rising ??= new uint[W * H];
         double hips = Ease(progress, 0, .91);
         double sleeves = Ease(progress, .08, .83);
-        double hem = Ease(progress, .14, .96);
+        double hem = Ease(progress, .21, .95);
+        double feet = Ease(progress, .12, .88);
         double tail = Ease(progress, .24, 1);
         double dip = 11 * Math.Pow(Math.Sin(Math.PI * progress), 2);
 
@@ -107,44 +107,72 @@ internal sealed partial class PoseRenderer
             {
                 double side = x < 186 ? -1 : 1;
                 double dist = Math.Abs(x - 186);
-                double upper = Ease(y, 368, 265);
-                double cuff = Zone(x, y, side < 0 ? 127 : 249, 299, 44, 41);
-                double fold = Ease(y, 291, 326) * Ease(y, 380, 348) * Ease(dist, 34, 120);
-                double train = Ease(x, 275, 322) * Ease(y, 265, 299);
-                double knee = Ease(y, 320, 369) * Ease(dist, 70, 27);
+                double upper = Ease(y, 378, 266);
+                double cuff = Zone(x, y, side < 0 ? 126 : 250, 308, 40, 34);
+                double train = Ease(x, 286, 330) * Ease(y, 265, 314);
+                double shoe = Ease(y, 331, 374) * Ease(dist, 72, 34);
                 double wing = Zone(x, y, side < 0 ? 76 : 300, 269, 66, 51);
                 // 坐姿原画的角向左约 4 像素、向下 1 像素，眼睛向左约 3、向下 4。
                 // 脸和角随同一条轨迹移动，肩以下再逐渐接入翅膀和衣袖的运动。
                 double eyeLine = Ease(y, 90, 180);
-                double dx = (hips - origin) * ((-4 + eyeLine) * upper - 4 * knee + 9 * side * wing)
-                    + side * 10 * cuff * (sleeves - origin)
-                    + side * (side < 0 ? 45 : 28) * fold * (1 - train) * (hem - origin)
-                    + 20 * train * (tail - origin);
-                double dy = dip * upper + (hips - origin) * ((1 + 3 * eyeLine) * upper + 3 * knee)
-                    - 15 * fold * (hem - origin) + 5 * train * (tail - origin);
+                double dx = (hips - origin) * ((-4 + eyeLine) * upper + 9 * side * wing);
+                double dy = dip * upper + (hips - origin) * (1 + 3 * eyeLine) * upper;
+
+                // 用当前裙宽反算原画坐标，锁定两侧花饰之间的区域，避免拉长裙边。
+                double spread = side < 0 ? 40 : 27;
+                double reach = Math.Clamp((dist - 34) / (65 + spread * hem), 0, 1);
+                double fold = Ease(y, 280, 328) * reach * (1 - train);
+                dx += side * spread * fold * (hem - origin);
+                dy -= 10 * fold * (hem - origin);
+                dx += cuff * ((side < 0 ? -10 : 4) * (sleeves - origin) - dx);
+                dy += cuff * (6 * (sleeves - origin) + dip * .42 - dy);
+                dx += shoe * ((side < 0 ? -2 : -7) * (feet - origin) - dx);
+                dy += shoe * (4 * (feet - origin) - dy);
+                dx += train * (20 * (tail - origin) - dx);
+                dy += train * (9 * (tail - origin) - dy);
                 _joints[y / Grid, x / Grid] = (-dx, -dy);
             }
         }
 
-        Align(false);
-        Sample(_pose, 0, W, 0, H, false);
-        Array.Copy(_output, _rising, _output.Length);
-        Align(true);
-        Sample(_eyes, 0, W, 0, H, false);
-        for (int y = 0; y < H; y++)
+        // 交接区外只采样一张原画。
+        const double rim = .555, palmLead = .038, lapDelay = .035, feather = .013;
+        const int waist = 248;
+        if (progress < rim - palmLead - feather || progress >= rim + lapDelay + feather)
         {
-            // 低头最深时交接原画，眼睛和龙角始终只取一个来源。
-            double change = .5 + .12 * Ease(y, 260, 356);
-            double width = .125 * Ease(y, 224, 266);
-            if (progress >= change + width) continue;
-            if (progress <= change - width)
-            {
-                Array.Copy(_rising, y * W, _output, y * W, W);
-                continue;
-            }
-            int weight = (int)(256 * Ease(progress, change - width, change + width));
+            bool useSeat = progress >= rim;
+            Align(useSeat);
+            Sample(useSeat ? _eyes : _pose, 0, W, 0, H, false);
+            _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
+            return _frame;
+        }
+        _rising ??= new uint[(H - waist) * W];
+        Align(false);
+        Sample(_pose, 0, W, progress < rim ? 0 : waist, H, false);
+        Array.Copy(_output, waist * W, _rising, 0, _rising.Length);
+        Align(true);
+        Sample(_eyes, 0, W, progress < rim ? waist : 0, H, false);
+        for (int y = waist; y < H; y++)
+        {
+            // 整圈外沿同时换姿，避免从中间横切头发、裙角或尾巴。
+            double lap = Ease(y, 290, 363);
             for (int i = y * W; i < (y + 1) * W; i++)
-                _output[i] = Blend(_rising[i], _output[i], weight);
+            {
+                uint standing = _rising[i - waist * W], sitting = _output[i];
+                if (Math.Min(standing, sitting) < 0xf0000000)
+                {
+                    if (progress < rim) _output[i] = standing;
+                    continue;
+                }
+                // 掌心先接触，前裙沿膝盖展开。只在关节周围柔化接缝，外沿不参与叠化。
+                int x = i % W;
+                double palm = Zone(x, y, x < 186 ? 124 : 251, 308, 46, 45);
+                double panel = Zone(x, y, 186, 341, 77, 54) * lap;
+                double contact = rim + lapDelay * panel - palmLead * palm;
+                double soft = feather * Ease(Math.Abs(contact - rim), 0, .009);
+                if (progress < contact - soft) _output[i] = standing;
+                else if (progress < contact + soft)
+                    _output[i] = Blend(standing, sitting, (int)(256 * Ease(progress, contact - soft, contact + soft)));
+            }
         }
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;

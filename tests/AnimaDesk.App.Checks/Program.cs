@@ -93,21 +93,21 @@ internal static class Program
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(Path.Combine(AppContext.BaseDirectory, "daily.png"));
         encoder.Save(file);
-        if (export) ExportDaily(clips);
+        if (export) ExportPreview(clips, ["偷偷瞄尾巴", "舒展小翅膀", "困得点点头"], 82, "daily.gif");
         Console.WriteLine("日常小动作点播和收尾通过");
     }
 
-    private static void ExportDaily(System.Collections.Generic.List<BitmapSource>[] clips)
+    private static void ExportPreview(System.Collections.Generic.List<BitmapSource>[] clips,
+        string[] names, int frameCount, string filename)
     {
         var gif = new GifBitmapEncoder();
-        string[] names = ["偷偷瞄尾巴", "舒展小翅膀", "困得点点头"];
         var bg = new SolidColorBrush(Color.FromRgb(247, 247, 255));
         var ink = new SolidColorBrush(Color.FromRgb(85, 73, 115));
         var pixels = new uint[720 * 298];
         var indexed = new byte[pixels.Length];
         var lookup = new System.Collections.Generic.Dictionary<uint, byte>();
         BitmapPalette? palette = null;
-        for (int i = 0; i < 82; i++)
+        for (int i = 0; i < frameCount; i++)
         {
             var canvas = new DrawingVisual();
             using (var dc = canvas.RenderOpen())
@@ -150,7 +150,7 @@ internal static class Program
         gif.Save(memory);
         var bytes = memory.ToArray();
         int offset = 13 + ((bytes[10] & 128) == 0 ? 0 : 3 * (2 << (bytes[10] & 7)));
-        using var output = File.Create(Path.Combine(AppContext.BaseDirectory, "daily.gif"));
+        using var output = File.Create(Path.Combine(AppContext.BaseDirectory, filename));
         output.Write(bytes, 0, offset);
         output.Write(new byte[] { 33, 255, 11 });
         output.Write("NETSCAPE2.0"u8);
@@ -174,6 +174,112 @@ internal static class Program
             output.Write(bytes, start, ++offset - start);
         }
         output.WriteByte(0x3b);
+    }
+
+    private static void CheckSeat(MainWindow pet, CharacterManifest model, object poses)
+    {
+        const BindingFlags nonPublic = BindingFlags.NonPublic | BindingFlags.Instance;
+        var render = typeof(MainWindow).GetMethod("RenderFrame", nonPublic)!;
+        var sprite = (Image)pet.FindName("SpriteImage");
+        BitmapSource Render(SpriteFrameRef frame)
+        {
+            render.Invoke(pet, [frame]);
+            return (BitmapSource)sprite.Source;
+        }
+        var sitting = model.Animations[PetActionState.ReadBook];
+        var standing = Render(new SpriteFrameRef(null, 0, 0));
+        var seated = Render(sitting.Frames[0].ToFrameRef(sitting.Sheet));
+        var seatMethod = poses.GetType().GetMethod("Seat", nonPublic)!;
+        BitmapSource SampleSeat(BitmapSource target, double t) =>
+            (BitmapSource)seatMethod.Invoke(poses, [standing, target, t])!;
+        // 以左右眼深色线条的重心检查左右漂移，避免两张脸错位后又突然对齐。
+        static double EyeCenter(BitmapSource frame)
+        {
+            var pixels = new uint[112 * 44];
+            new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0)
+                .CopyPixels(new Int32Rect(128, 174, 112, 44), pixels, 112 * 4, 0);
+            double total = 0, moment = 0;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                double ink = Math.Max(0, 135 - (int)((pixels[i] >> 8) & 255));
+                total += ink;
+                moment += ink * (i % 112);
+            }
+            return moment / total;
+        }
+        // 大片半透明区域意味着两套不重合的裙边或鞋底在互相叠化。
+        static int GhostPixels(BitmapSource frame)
+        {
+            var pixels = new uint[384 * 132];
+            new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0)
+                .CopyPixels(new Int32Rect(0, 280, 384, 132), pixels, 384 * 4, 0);
+            return pixels.Count(p => (p >> 24) is > 40 and < 215);
+        }
+        var transition = new DrawingVisual();
+        var detail = new DrawingVisual();
+        using (var lower = detail.RenderOpen())
+        using (var scene = transition.RenderOpen())
+        {
+            double[] moments = [0, .45, .55, .56, .65, 1];
+            for (int slot = 0; slot < moments.Length; slot++)
+            {
+                var crop = new CroppedBitmap(SampleSeat(seated, moments[slot]).Clone(), new Int32Rect(0, 224, 384, 192));
+                lower.DrawImage(crop, new Rect(slot % 3 * 384, slot / 3 * 192, 384, 192));
+            }
+            for (int i = 0; i <= 10; i++)
+            {
+                var source = SampleSeat(seated, i / 10.0);
+                if (i == 0 || i == 10) Check(source == (i == 0 ? standing : seated), "坐姿起止帧复用原画");
+                scene.DrawImage(source.Clone(), new Rect((i % 6) * 192, i / 6 * 208, 192, 208));
+            }
+        }
+        var details = new RenderTargetBitmap(1152, 384, 96, 96, PixelFormats.Pbgra32);
+        details.Render(detail);
+        var detailPng = new PngBitmapEncoder();
+        detailPng.Frames.Add(BitmapFrame.Create(details));
+        using (var stream = File.Create(Path.Combine(AppContext.BaseDirectory, "seat-detail.png"))) detailPng.Save(stream);
+        foreach (var state in new[] { PetActionState.ReadBook, PetActionState.Coding, PetActionState.SitDangle })
+        {
+            var animation = model.Animations[state];
+            var target = Render(animation.Frames[0].ToFrameRef(animation.Sheet));
+            int limit = Math.Max(GhostPixels(standing), GhostPixels(target));
+            int peak = 0;
+            double last = EyeCenter(standing);
+            for (int n = 0; n <= 40; n++)
+            {
+                var frame = SampleSeat(target, n / 40.0);
+                double eye = EyeCenter(frame);
+                Check(Math.Abs(eye - last) < 2, $"{state} 眼睛在第 {n} 步跳动 {eye - last:F2}");
+                last = eye;
+                peak = Math.Max(peak, GhostPixels(frame));
+            }
+            Console.WriteLine($"{state} 裙边与鞋底半透明像素，端点上限 {limit}，过渡峰值 {peak}");
+            Check(peak <= limit * 2, $"{state} 裙边或脚部出现大面积双影");
+        }
+        var seats = new RenderTargetBitmap(1152, 416, 96, 96, PixelFormats.Pbgra32);
+        seats.Render(transition);
+        var seatPng = new PngBitmapEncoder();
+        seatPng.Frames.Add(BitmapFrame.Create(seats));
+        using (var stream = File.Create(Path.Combine(AppContext.BaseDirectory, "seat.png"))) seatPng.Save(stream);
+        if (Environment.GetCommandLineArgs().Contains("--preview"))
+        {
+            var clips = new System.Collections.Generic.List<BitmapSource>[3];
+            for (int column = 0; column < 3; column++)
+            {
+                int factor = 1 << column;
+                int down = sitting.Frames[0].DurationMs * factor;
+                int up = sitting.Frames[^1].DurationMs * factor;
+                clips[column] = new();
+                for (int ms = 0; ms <= down + up + 500; ms += 50)
+                {
+                    double t = Math.Clamp(Math.Min(ms / (double)down,
+                        (down + 500 + up - ms) / (double)up), 0, 1);
+                    clips[column].Add(SampleSeat(seated, t).Clone());
+                }
+                clips[column].Add(standing);
+            }
+            ExportPreview(clips, ["原速", "二倍慢放", "四倍慢放"], clips[2].Count + 9, "seat.gif");
+        }
     }
 
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
@@ -234,46 +340,7 @@ internal static class Program
             }
             Console.WriteLine("阅读与编程摸头通过");
             var poses = Field<object>(pet, "_poses");
-            var sitting = model.Animations[PetActionState.ReadBook];
-            Invoke("RenderFrame", new SpriteFrameRef(null, 0, 0));
-            var standing = ((Image)pet.FindName("SpriteImage")).Source;
-            Invoke("RenderFrame", sitting.Frames[0].ToFrameRef(sitting.Sheet));
-            var seated = ((Image)pet.FindName("SpriteImage")).Source;
-            // 以左右眼深色线条的重心检查左右漂移，避免两张脸错位后又突然对齐。
-            static double EyeCenter(BitmapSource frame)
-            {
-                var pixels = new uint[112 * 44];
-                new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0)
-                    .CopyPixels(new Int32Rect(128, 174, 112, 44), pixels, 112 * 4, 0);
-                double total = 0, moment = 0;
-                for (int i = 0; i < pixels.Length; i++)
-                {
-                    double ink = Math.Max(0, 135 - (int)((pixels[i] >> 8) & 255));
-                    total += ink;
-                    moment += ink * (i % 112);
-                }
-                return moment / total;
-            }
-            var transition = new DrawingVisual();
-            double previous = EyeCenter((BitmapSource)standing);
-            using (var scene = transition.RenderOpen())
-            {
-                for (int i = 0; i <= 10; i++)
-                {
-                    var source = (BitmapSource)poses.GetType().GetMethod("Seat", nonPublic)!
-                        .Invoke(poses, [standing, seated, i / 10.0])!;
-                    if (i == 0 || i == 10) Check(source == (i == 0 ? standing : seated), "坐姿起止帧复用原画");
-                    double center = EyeCenter(source);
-                    Check(Math.Abs(center - previous) < 2, $"坐姿过渡第 {i} 步眼睛横向跳动 {center - previous:F2} 像素");
-                    previous = center;
-                    scene.DrawImage(source.Clone(), new Rect((i % 6) * 192, i / 6 * 208, 192, 208));
-                }
-            }
-            var seats = new RenderTargetBitmap(1152, 416, 96, 96, PixelFormats.Pbgra32);
-            seats.Render(transition);
-            var seatPng = new PngBitmapEncoder();
-            seatPng.Frames.Add(BitmapFrame.Create(seats));
-            using (var stream = File.Create(Path.Combine(AppContext.BaseDirectory, "seat.png"))) seatPng.Save(stream);
+            CheckSeat(pet, model, poses);
             var sheet = new DrawingVisual();
             var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
