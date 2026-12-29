@@ -959,6 +959,24 @@ public static class Program
                 Eq(0, Directory.GetFiles(root, "*.tmp").Length, "不应残留临时文件");
             });
 
+            Run("停放模式随设置保存，升级旧文件保留频率、飞行和停靠偏好", () =>
+            {
+                string path = Path.Combine(root, "parking.json");
+                var store = new SettingsStore(path);
+                File.WriteAllText(path, """{"Frequency":"Energetic","AllowRandomFlight":true,"WindowPerchEnabled":true}""");
+                var settings = store.Load();
+                Eq(ParkingMode.FreeHover, settings.Parking, "旧配置默认自由悬停");
+                settings.Parking = ParkingMode.StandInPlace;
+                store.Save(settings);
+                var loaded = store.Load();
+                Eq(ParkingMode.StandInPlace, loaded.Parking, "记住原地站立");
+                loaded.Parking = (ParkingMode)99;
+                loaded.Normalize();
+                Eq(ParkingMode.FreeHover, loaded.Parking, "异常枚举安全回退");
+                Eq(ActivityFrequency.Energetic, loaded.Frequency, "频率不变");
+                True(loaded.AllowRandomFlight && loaded.WindowPerchEnabled, "原有偏好不被覆盖");
+            });
+
             Run("重复保存原子覆盖旧文件", () =>
             {
                 string path = Path.Combine(root, "overwrite.json");

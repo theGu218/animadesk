@@ -2,6 +2,8 @@ namespace AnimaDesk.Core.Models;
 
 public enum ActivityFrequency { Relaxed, Moderate, Energetic }
 
+public enum ParkingMode { FreeHover, StandInPlace }
+
 /// <summary>
 /// 用户的本地桌宠偏好设置（保存在 %APPDATA%\AnimaDesk\settings.json，不进入代码仓库）。
 /// </summary>
@@ -15,6 +17,9 @@ public sealed class PetSettings
 
     /// <summary>陪伴模式：默认活泼自由。</summary>
     public CompanionMode Mode { get; set; } = CompanionMode.Lively;
+
+    /// <summary>松手后的停放方式，旧配置继续使用自由悬停。</summary>
+    public ParkingMode Parking { get; set; } = ParkingMode.FreeHover;
 
     /// <summary>原地动作与自主移动的决策间隔，独立于陪伴模式。</summary>
     public ActivityFrequency Frequency { get; set; } = ActivityFrequency.Moderate;
@@ -41,6 +46,8 @@ public sealed class PetSettings
     /// <summary>归一化并钳制越界参数，避免手改配置导致显示异常。</summary>
     public void Normalize()
     {
+        if (!Enum.IsDefined(Parking))
+            Parking = ParkingMode.FreeHover;
         if (!Enum.IsDefined(Frequency))
             Frequency = ActivityFrequency.Moderate;
 
