@@ -193,7 +193,9 @@ public partial class MainWindow : Window
 
     private void CaptureWorld()
     {
-        _lastWorld = _surfaceProvider.Capture(_selfHwnd, ReadPhysicalBounds().Height * AutonomousPetBrain.FootRatio);
+        // 采集时先保留坐姿可能用到的窗沿，行为层按实时缩放和可用动作二次核对。
+        double depth = _slicer.AvailableAnimations.Contains(PetActionState.SitDangle) ? .18 : 0;
+        _lastWorld = _surfaceProvider.Capture(_selfHwnd, ReadPhysicalBounds().Height * (AutonomousPetBrain.FootRatio - depth));
         _worldAgeMs = 0;
     }
 

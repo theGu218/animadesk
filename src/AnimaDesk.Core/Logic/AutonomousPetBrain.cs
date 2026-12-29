@@ -70,6 +70,9 @@ public sealed class AutonomousPetBrain
     private PetActionState _sleepStage;
     private double _yawnCooldownMs;
     private const double SeatTransitionMs = 320;
+    private const double SeatDepth = .18;
+    private readonly HashSet<long> _seatedEdges = new();
+    private bool NeedsSeat => _perchedId is long id && _seatedEdges.Contains(id);
     private double _seatProgress;
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
@@ -147,6 +150,7 @@ public sealed class AutonomousPetBrain
         {
             _perchedId = null; // 平台已不可用，解除绑定
             _parked = _parkingMode == ParkingMode.StandInPlace;
+            KeepVisible(world);
             return;
         }
 
@@ -365,6 +369,10 @@ public sealed class AutonomousPetBrain
         if (IsGrounded() && _perchedId is long id)
             SyncPerch(surfaces, id);
 
+        if (NeedsSeat && (_phase == PetBehaviorPhase.Walk ||
+            (_phase == PetBehaviorPhase.Emote && _emoteState == PetActionState.Land)))
+            EnterIdle();
+
         switch (_phase)
         {
             case PetBehaviorPhase.Idle:
@@ -379,7 +387,7 @@ public sealed class AutonomousPetBrain
                     EnterIdle();
                 break;
             case PetBehaviorPhase.Fly:
-                StepFly(dtMs, surfaces);
+                StepFly(dtMs, surfaces, world.WorkAreas);
                 break;
             case PetBehaviorPhase.Fall:
                 StepFall(dtMs, dt, surfaces);
@@ -416,6 +424,7 @@ public sealed class AutonomousPetBrain
             PetBehaviorPhase.Idle when _parked && _parkingMode == ParkingMode.FreeHover &&
                 _availableAnimations?.Contains(PetActionState.Fly) == true
                 => PetActionState.Fly,
+            PetBehaviorPhase.Idle when NeedsSeat => PetActionState.SitDangle,
             PetBehaviorPhase.Idle => PetActionState.Idle,
             PetBehaviorPhase.Walk => _walkDir >= 0 ? PetActionState.RunRight : PetActionState.RunLeft,
             PetBehaviorPhase.Emote => _emoteState,
@@ -503,11 +512,11 @@ public sealed class AutonomousPetBrain
         bool legacy = _availableAnimations is null;
         if (!quiet)
         {
-            if (!standing && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
+            if (!NeedsSeat && !standing && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
                 choices.Add((PetActionState.RunRight, 40));
             if (_allowRandomFlight && (legacy || Has(PetActionState.Fly) || Has(PetActionState.DragHover)))
                 choices.Add((PetActionState.Fly, standing ? 10 : 25));
-            if (Has(PetActionState.SitDangle) && _perchedId is long id &&
+            if (!NeedsSeat && Has(PetActionState.SitDangle) && _perchedId is long id &&
                 FindById(surfaces, id)?.Kind == SurfaceKind.WindowTop)
                 choices.Add((PetActionState.SitDangle, 48));
         }
@@ -525,6 +534,7 @@ public sealed class AutonomousPetBrain
         if (read || code)
             choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
                 quiet ? 36 : 20));
+        if (NeedsSeat) return choices;
         if (_yawnCooldownMs <= 0 && Has(PetActionState.Yawn))
             choices.Add((PetActionState.Yawn, 12));
         foreach (var gesture in Gestures)
@@ -695,7 +705,7 @@ public sealed class AutonomousPetBrain
         }
     }
 
-    private void StepFly(double dtMs, List<PerchSurface> surfaces)
+    private void StepFly(double dtMs, List<PerchSurface> surfaces, IReadOnlyList<ScreenRect> areas)
     {
         _flyMs += dtMs;
 
@@ -717,10 +727,25 @@ public sealed class AutonomousPetBrain
         // 位移只做平滑插值。轻微起伏交给 MotionFeelEngine，避免看起来在反复跳跃。
         double footY = Lerp(_flyStartFootY, _flyTarget.TopY, e);
 
-        // 限制不飞出总工作区顶边。
-        double minFoot = _minY + _height * FootRatio;
-        if (footY < minFoot)
-            footY = minFoot;
+        // 错位双屏中，飞到较低屏幕之前就平滑降低高度，离开时等头部移出再上升。
+        // 上下排列的屏幕不在同一水平走廊中，不能用下方屏幕的顶边约束上屏。
+        double clearance = _height * FootRatio;
+        footY = Math.Max(footY, _minY + clearance);
+        if (areas.Count > 1)
+        {
+            foreach (var area in areas)
+            {
+                if (area.Top + clearance <= footY) continue;
+                bool fromHere = area.ContainsPoint(_flyStartX, _flyStartFootY);
+                bool toHere = area.ContainsPoint(_flyTargetX, _flyTarget.TopY);
+                if (fromHere == toHere) continue;
+                double outsideX = fromHere ? _flyTargetX : _flyStartX;
+                if (outsideX >= area.Left && outsideX <= area.Right) continue;
+                double gap = Math.Max(area.Left - cx, cx - area.Right);
+                double approach = SmoothStep(Math.Clamp(1.5 - gap / _width, 0, 1));
+                footY = Lerp(footY, area.Top + clearance, approach);
+            }
+        }
 
         double prevCx = CenterX;
         double prevFoot = FootY;
@@ -834,6 +859,12 @@ public sealed class AutonomousPetBrain
     // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
     private void UpdateSeatOffset(double dtMs, WorldSnapshot world, List<PerchSurface> surfaces)
     {
+        if (NeedsSeat)
+        {
+            // 坐姿专用平台的落点已经对准裙面。
+            _seatProgress = _seatDrop = 0;
+            return;
+        }
         bool sitting = _phase == PetBehaviorPhase.Activity ||
             (_phase == PetBehaviorPhase.Sit && _sitMs > SeatTransitionMs);
         _seatProgress = Math.Clamp(_seatProgress + (sitting ? dtMs : -dtMs) / SeatTransitionMs, 0, 1);
@@ -844,7 +875,7 @@ public sealed class AutonomousPetBrain
             {
                 if (!area.ContainsPoint(CenterX, edge.TopY)) continue;
                 double room = Math.Max(0, area.Bottom - _height - _top);
-                _seatDrop = Math.Min(room, _height * .18 * SmoothStep(_seatProgress));
+                _seatDrop = Math.Min(room, _height * SeatDepth * SmoothStep(_seatProgress));
                 return;
             }
         }
@@ -937,7 +968,7 @@ public sealed class AutonomousPetBrain
 
     private void FoldWingsOrIdle()
     {
-        if (_currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
+        if (!NeedsSeat && _currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
             EnterEmote(PetActionState.Land, 800);
         else
             EnterIdle();
@@ -1107,6 +1138,7 @@ public sealed class AutonomousPetBrain
 
     private List<PerchSurface> AvailableSurfaces(WorldSnapshot world, bool windowPerchEnabled)
     {
+        _seatedEdges.Clear();
         var list = new List<PerchSurface>();
         foreach (var s in world.Surfaces)
         {
@@ -1117,16 +1149,28 @@ public sealed class AutonomousPetBrain
             // DPI 或角色缩放发生变化时，上一份快照中的窗沿可能已不够高。
             if (s.Kind == SurfaceKind.WindowTop && world.WorkAreas.Count > 0)
             {
-                bool fits = false;
+                double room = double.PositiveInfinity;
+                double bottom = double.PositiveInfinity;
                 foreach (var area in world.WorkAreas)
                 {
-                    if (s.Left >= area.Right || s.Right <= area.Left ||
-                        s.TopY < area.Top + _height * FootRatio || s.TopY >= area.Bottom)
+                    if (s.Left >= area.Right || s.Right <= area.Left || s.TopY < area.Top || s.TopY >= area.Bottom)
                         continue;
-                    fits = true;
-                    break;
+                    room = Math.Min(room, s.TopY - area.Top);
+                    bottom = Math.Min(bottom, area.Bottom);
                 }
-                if (!fits) continue;
+                if (!double.IsFinite(room)) continue;
+                if (room < _height * FootRatio)
+                {
+                    // 对于只能坐的窗沿，统一把鞋底目标移到窗沿以下。飞入、拖放、跟随、
+                    // 互动和起飞共用这个物理锚点，不会先站一帧再下沉或离开时向上弹。
+                    double foot = s.TopY + _height * SeatDepth;
+                    if (_availableAnimations?.Contains(PetActionState.SitDangle) != true ||
+                        room < _height * (FootRatio - SeatDepth) || foot + _height * (1 - FootRatio) > bottom)
+                        continue;
+                    _seatedEdges.Add(s.SurfaceId);
+                    list.Add(s with { TopY = foot });
+                    continue;
+                }
             }
             list.Add(s);
         }
@@ -1239,7 +1283,7 @@ public sealed class AutonomousPetBrain
 
     private BehaviorStepResult MakeResult(PetActionState? request, bool restart, bool consumeLanded = true)
     {
-        bool allow = _phase == PetBehaviorPhase.Idle;
+        bool allow = _phase == PetBehaviorPhase.Idle && !NeedsSeat;
         double vx = _vx, vy = _vy;
         bool landed = false;
         if (_justLanded && consumeLanded)

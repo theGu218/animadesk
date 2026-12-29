@@ -1298,6 +1298,89 @@ public static class Program
             Eq(-1L, b.Body.PerchedSurfaceId!.Value, "过高目的地不可落脚");
         });
 
+        Run("净空只够坐时沿副屏顶边飞入、坐下、读书、互动、离开均不截头", () =>
+        {
+            var edge = new PerchSurface(18, SurfaceKind.WindowTop, -1100, -400, 380);
+            var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, -1400, 0, 1200);
+            WorldSnapshot World(double y) => new([new ScreenRect(-1400, 200, 0, 1200), new ScreenRect(0, 0, 1400, 1000)],
+                [floor, edge with { TopY = y }]);
+            var b = NewBrain(new ScriptedRandom());
+            var set = AnimSet(PetActionState.Fly, PetActionState.Idle, PetActionState.SitDangle,
+                PetActionState.ReadBook, PetActionState.Wave, PetActionState.Land);
+            var world = World(380);
+            LandOn(b, floor, world, true, -700);
+            BehaviorStepResult Tick()
+            {
+                var step = b.Step(16, world, CompanionMode.Quiet, true, true, set);
+                True(step.Top >= 200, $"坐姿全程保留头顶，实际 {step.Top}");
+                return step;
+            }
+            b.ForceFlyTo(edge, -700);
+            for (int i = 0; i < 180 && b.Phase == PetBehaviorPhase.Fly; i++)
+            {
+                var step = Tick();
+                if (!step.JustLanded) continue;
+                Eq(PetActionState.SitDangle, step.RequestedAnimation, "直接坐下");
+                break;
+            }
+            Eq(edge.SurfaceId, b.Body.PerchedSurfaceId, "允许坐在净空 180 的窗沿");
+            var seated = Tick();
+            True(!seated.AllowGaze && !seated.AllowBlink, "禁用站姿眼神和眨眼");
+            b.NotifyOneShotStarted(PetActionState.ReadBook);
+            for (int i = 0; i < 60; i++) Near(seated.Top, Tick().Top, .01, "阅读不重复下沉");
+            b.NotifyOneShotCompleted();
+            Eq(PetActionState.SitDangle, Tick().RequestedAnimation, "阅读结束仍坐姿");
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            Tick();
+            b.NotifyOneShotCompleted();
+            Tick();
+            world = World(372);
+            Near(seated.Top - 8, Tick().Top, .01, "随窗移动");
+            b.ForceFlyTo(floor, -700);
+            for (int i = 0; i < 180; i++) Tick();
+            Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "离开坐姿正常落地");
+        });
+
+        Run("缺坐姿素材、坐姿仍超高、角色放大三种情况不能挤进窗沿", () =>
+        {
+            var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1000);
+            var edge = new PerchSurface(48, SurfaceKind.WindowTop, 300, 1100, 180);
+            var b = NewBrain();
+            var set = AnimSet(PetActionState.Idle, PetActionState.SitDangle, PetActionState.Fly);
+            WorldSnapshot World(double y) => new([new ScreenRect(0, 0, 1920, 1000)], [floor, edge with { TopY = y }]);
+            void TrySeat(double y, bool hasSeat)
+            {
+                b.Step(16, World(y), CompanionMode.Quiet, true, false, hasSeat ? set : null);
+                b.BeginDrag(500, y - 208 * .785);
+                b.EndDrag(World(y), true);
+            }
+            TrySeat(180, false);
+            True(b.Body.PerchedSurfaceId == null, "旧角色需完整站立高度");
+            TrySeat(150, true);
+            True(b.Body.PerchedSurfaceId == null, "坐姿也会遮挡");
+            TrySeat(180, true);
+            Eq(edge.SurfaceId, b.Body.PerchedSurfaceId, "松手时按坐姿吸附");
+            b.SyncBodyGeometry(500, -150, 360, 390, World(180), true);
+            True(b.Body.PerchedSurfaceId == null && b.Body.Top >= 0, "放大后退出并留在可见区");
+        });
+
+        Run("从高屏飞向错位副屏，跨边界前降低飞行高度给头部留足空间", () =>
+        {
+            var from = new PerchSurface(19, SurfaceKind.WindowTop, 100, 500, 210);
+            var to = new PerchSurface(20, SurfaceKind.WindowTop, 1200, 1800, 480);
+            var world = new WorldSnapshot([new ScreenRect(0, 0, 1000, 1080), new ScreenRect(1000, 300, 2000, 1380)], [from, to]);
+            var b = NewBrain();
+            LandOn(b, from, world, true, 300);
+            b.ForceFlyTo(to, 1500);
+            for (int i = 0; i < 180; i++)
+            {
+                var step = b.Step(16, world, CompanionMode.Quiet, true, false,
+                    AnimSet(PetActionState.Fly, PetActionState.SitDangle));
+                if (b.Body.CenterX >= 1000) True(step.Top >= 300, "进入副屏时不可截头");
+            }
+            Eq(20L, b.Body.PerchedSurfaceId, "进入副屏坐下");
+        });
+
         Run("飞行过程中窗口移动，落点跟随最新的窗口坐标", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);
