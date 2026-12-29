@@ -967,9 +967,13 @@ public static class Program
                 var settings = store.Load();
                 Eq(ParkingMode.FreeHover, settings.Parking, "旧配置默认自由悬停");
                 settings.Parking = ParkingMode.StandInPlace;
+                True(!settings.ActiveFlightPreference, "旧设置默认不从站立点飞走");
+                settings.ActiveFlightPreference = true;
                 store.Save(settings);
                 var loaded = store.Load();
                 Eq(ParkingMode.StandInPlace, loaded.Parking, "记住原地站立");
+                True(loaded.ActiveFlightPreference, "站立时主动飞行偏好已保存");
+                loaded.ActiveFlightPreference = false;
                 loaded.Parking = (ParkingMode)99;
                 loaded.Normalize();
                 Eq(ParkingMode.FreeHover, loaded.Parking, "异常枚举安全回退");

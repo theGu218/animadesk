@@ -296,7 +296,7 @@ public partial class MainWindow : Window
             _lastWorld,
             _settings.Mode,
             _settings.WindowPerchEnabled,
-            _settings.AllowRandomFlight,
+            _settings.ActiveFlightPreference,
             _slicer.AvailableAnimations);
 
         if (prevPhase == PetBehaviorPhase.Sleep && step.Phase != PetBehaviorPhase.Sleep)
@@ -583,7 +583,7 @@ public partial class MainWindow : Window
         var perch = new MenuItem { Header = "允许停在窗口上沿", IsCheckable = true };
         perch.Click += (_, _) => SetWindowPerch(perch.IsChecked);
 
-        var randomFlight = new MenuItem { Header = "允许自主乱飞", IsCheckable = true };
+        var randomFlight = new MenuItem { Header = TrayIconService.FlightLabel(_settings.Parking), IsCheckable = true };
         randomFlight.Click += (_, _) => SetRandomFlight(randomFlight.IsChecked);
 
         var gaze = new MenuItem { Header = "眼神跟随鼠标", IsCheckable = true };
@@ -772,10 +772,9 @@ public partial class MainWindow : Window
             item.IsChecked = frequency == _settings.Frequency;
         foreach (var (mode, item) in _parkingModes)
             item.IsChecked = mode == _settings.Parking;
-        bool free = _settings.Parking == ParkingMode.FreeHover;
-        _menuFly.IsEnabled = _menuPerch.IsEnabled = _menuRandomFlight.IsEnabled = free;
-        _menuPerch.IsChecked = free && _settings.WindowPerchEnabled;
-        _menuRandomFlight.IsChecked = free && _settings.AllowRandomFlight;
+        _menuPerch.IsChecked = _settings.WindowPerchEnabled;
+        _menuRandomFlight.Header = TrayIconService.FlightLabel(_settings.Parking);
+        _menuRandomFlight.IsChecked = _settings.ActiveFlightPreference;
         _menuGaze.IsChecked = _settings.GazeFollowEnabled;
         _menuClickThrough.IsChecked = _settings.ClickThroughEnabled;
 
@@ -824,7 +823,7 @@ public partial class MainWindow : Window
 
     private void SetRandomFlight(bool enabled)
     {
-        _settings.AllowRandomFlight = enabled;
+        _settings.ActiveFlightPreference = enabled;
         SaveSettingsSafe();
         SyncMenus();
     }

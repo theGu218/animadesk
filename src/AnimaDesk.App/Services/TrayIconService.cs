@@ -15,6 +15,9 @@ internal sealed class TrayIconService : IDisposable
         (ParkingMode.FreeHover, "自由悬停"),
         (ParkingMode.StandInPlace, "原地站立")
     ];
+    internal static string FlightLabel(ParkingMode mode) => mode == ParkingMode.StandInPlace
+        ? "原地站立时允许自主飞行" : "自由悬停时允许自主飞行";
+
     private readonly Dictionary<ParkingMode, Forms.ToolStripMenuItem> _parkingModes = new();
 
     internal static readonly (ActivityFrequency Frequency, string Label)[] FrequencyOptions =
@@ -84,7 +87,7 @@ internal sealed class TrayIconService : IDisposable
         _perchItem = new Forms.ToolStripMenuItem("允许停在窗口上沿") { CheckOnClick = true };
         _perchItem.Click += (_, _) => WindowPerchToggled?.Invoke(_perchItem.Checked);
 
-        _randomFlightItem = new Forms.ToolStripMenuItem("允许自主乱飞") { CheckOnClick = true };
+        _randomFlightItem = new Forms.ToolStripMenuItem(FlightLabel(ParkingMode.FreeHover)) { CheckOnClick = true };
         _randomFlightItem.Click += (_, _) => RandomFlightToggled?.Invoke(_randomFlightItem.Checked);
 
         _gazeItem = new Forms.ToolStripMenuItem("眼神跟随鼠标") { CheckOnClick = true };
@@ -158,10 +161,9 @@ internal sealed class TrayIconService : IDisposable
             item.Checked = frequency == settings.Frequency;
         foreach (var (mode, item) in _parkingModes)
             item.Checked = mode == settings.Parking;
-        bool free = settings.Parking == ParkingMode.FreeHover;
-        _perchItem.Enabled = _randomFlightItem.Enabled = free;
-        _perchItem.Checked = free && settings.WindowPerchEnabled;
-        _randomFlightItem.Checked = free && settings.AllowRandomFlight;
+        _perchItem.Checked = settings.WindowPerchEnabled;
+        _randomFlightItem.Text = FlightLabel(settings.Parking);
+        _randomFlightItem.Checked = settings.ActiveFlightPreference;
         _gazeItem.Checked = settings.GazeFollowEnabled;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 

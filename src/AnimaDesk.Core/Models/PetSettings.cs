@@ -30,8 +30,22 @@ public sealed class PetSettings
     /// <summary>是否允许停靠在其他软件窗口上沿。</summary>
     public bool WindowPerchEnabled { get; set; } = true;
 
-    /// <summary>是否允许在活泼模式下自主主动乱飞（关掉后仍保留窗口消失/高空松手时的扑翅救场）。</summary>
+    /// <summary>自由悬停的自主飞行偏好，兼容旧设置。</summary>
     public bool AllowRandomFlight { get; set; } = true;
+
+    /// <summary>原地站立单独记忆自主飞行，旧设置升级时默认留在原处。</summary>
+    public bool AllowStandingFlight { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ActiveFlightPreference
+    {
+        get => Parking == ParkingMode.StandInPlace ? AllowStandingFlight : AllowRandomFlight;
+        set
+        {
+            if (Parking == ParkingMode.StandInPlace) AllowStandingFlight = value;
+            else AllowRandomFlight = value;
+        }
+    }
 
     /// <summary>是否开启窗口鼠标穿透（开启后可从托盘菜单恢复）。</summary>
     public bool ClickThroughEnabled { get; set; } = false;
