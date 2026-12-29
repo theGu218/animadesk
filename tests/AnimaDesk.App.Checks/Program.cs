@@ -517,6 +517,7 @@ internal static partial class Program
                 return (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
             }
             CheckWingMotion(poses, front, Cell(0, 1), Cell(0, 2));
+            CheckTailMotion(poses, front, Cell(0, 1), Cell(0, 2));
             var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
             {

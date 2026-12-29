@@ -145,6 +145,24 @@ public static class Program
             True(!b.PlayDaily(DailyGesture.TailPeek), "悬停不播站姿");
         });
 
+        Run("瞄尾巴中途被拖起时清空待播动作", () =>
+        {
+            var b = NewBrain();
+            LandOn(b, floor, world, true, 800);
+            b.DailyGesturesEnabled = true;
+            True(b.PlayDaily(DailyGesture.TailPeek), "主动点播");
+            for (int i = 0; i < 14; i++) b.Step(50, world, CompanionMode.Quiet, true, false, set);
+            True(b.PlayDaily(DailyGesture.WingStretch), "排队展翼");
+            b.BeginDrag(500, 100);
+            True(b.DailyPose == null, "拖起立即接管");
+            b.EndDrag(world, false);
+            for (int i = 0; i < 12; i++)
+            {
+                b.Step(50, world, CompanionMode.Quiet, false, false, set);
+                True(b.DailyPose == null, "放下后无残留");
+            }
+        });
+
         Run("缺少绑定、学习中、睡觉和只够坐的窗沿均不被站姿小动作打断", () =>
         {
             var b = NewBrain();

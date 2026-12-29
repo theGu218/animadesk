@@ -21,16 +21,85 @@ internal static partial class Program
     private static BitmapSource LayerImage(uint[] pixels) =>
         BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Width * 4);
 
-    private static void CheckWingMotion(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    private delegate BitmapSource GestureFrame(double seconds, double weight = 1);
+
+    private static GestureFrame Gesture(object poses, BitmapSource front, BitmapSource half, BitmapSource closed, string kind)
     {
         var daily = poses.GetType().GetMethod("Daily", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var poseType = daily.GetParameters()[3].ParameterType;
-        var stretch = Enum.Parse(poseType.GetProperty("Kind")!.PropertyType, "WingStretch");
-        BitmapSource Render(double seconds, double weight = 1)
+        var gesture = Enum.Parse(poseType.GetProperty("Kind")!.PropertyType, kind);
+        return (seconds, weight) =>
         {
-            var pose = Activator.CreateInstance(poseType, stretch, seconds, weight);
+            var pose = Activator.CreateInstance(poseType, gesture, seconds, weight);
             return (BitmapSource)daily.Invoke(poses, [front, half, closed, pose])!;
+        };
+    }
+
+    private static void CheckTailMotion(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    {
+        var render = Gesture(poses, front, half, closed, "TailPeek");
+        var rest = ReadLayer(front);
+        Check(ReadLayer(render(0)).SequenceEqual(rest), "瞄尾巴前还原原画");
+        Check(ReadLayer(render(.75, 0)).SequenceEqual(rest), "动作取消后不残留尾巴变形");
+        Check(ReadLayer(render(2.95)).SequenceEqual(rest), "尾巴收势后还原原画");
+        // 鞋底以右、裙摆以下的第一处不透明轮廓是收在裙边的尾尖。
+        static int TipX(uint[] frame)
+        {
+            for (int x = 228; x < 340; x++)
+            for (int y = 374; y < 400; y++)
+                if (frame[y * Width + x] >= 0x80000000) return x;
+            throw new InvalidOperationException("尾尖丢失");
         }
+        var early = ReadLayer(render(.12));
+        var grid = Field<(double X, double Y)[,]>(poses, "_joints");
+        Check(grid[328/8, 320/8].X < -.5, "尾尖静止时外侧已经起势");
+        double min = 1, max = 1;
+        for (int frame = 1; frame <= 59; frame++)
+        {
+            render(frame * .05);
+            for (int y = 288/8; y < 392/8; y++)
+            for (int x = 232/8; x < 336/8; x++)
+            for (int v = 0; v <= 1; v++)
+            for (int u = 0; u <= 1; u++)
+            {
+                var a = grid[y+v,x]; var b = grid[y+v,x+1];
+                var c = grid[y,x+u]; var d = grid[y+1,x+u];
+                double area = ((8+b.X-a.X)*(8+d.Y-c.Y)-(b.Y-a.Y)*(d.X-c.X))/64;
+                min = Math.Min(min, area);
+                max = Math.Max(max, area);
+            }
+        }
+        Console.WriteLine($"尾部网格面积比 {min:F2}～{max:F2}");
+        Check(min > .3 && max < 2.1, "鳞片不应反折或过度拉伸");
+        var open = ReadLayer(render(.7));
+        for (int y = 360; y <= 371; y++)
+        for (int x = 254; x <= 276; x++)
+            Check(open[y * Width + x] >= 0xc0000000, $"尾尖与裙边出现白缝 {x},{y}");
+        int start = TipX(rest), travel = TipX(open) - start;
+        Console.WriteLine($"尾尖起点 {start}，打开时移动 {travel} 像素");
+        Check(Math.Abs(TipX(early) - start) <= 1, "起势时尾尖应稍晚于尾根");
+        Check(travel >= 12, "尾尖应从裙边松开，不能只拉长外轮廓");
+        var after = ReadLayer(render(2.82));
+        var changed = Enumerable.Range(0, rest.Length).Where(i => after[i] != rest[i]).ToArray();
+        Check(changed.Length > 10 && changed.All(i => i % Width is >= 224 and <= 304 && i / Width >= 344),
+            "身体停稳后只有尾尖尚有余摆");
+        if (!Environment.GetCommandLineArgs().Contains("--preview")) return;
+        System.Collections.Generic.List<BitmapSource>[] clips = [new(), new(), new()];
+        var detail = new Int32Rect(211, 255, 144, 156);
+        for (int i = 0; i <= 118; i++)
+        {
+            var frame = render(i * .025).Clone();
+            clips[2].Add(new CroppedBitmap(frame, detail));
+            if (i % 2 != 0) continue;
+            clips[0].Add(frame);
+            clips[1].Add(new CroppedBitmap(frame, detail));
+        }
+        ExportPreview(clips, ["偷偷瞄尾巴", "局部 · 原速", "局部 · 二倍慢放"], 128, "rig-tail.gif");
+    }
+
+    private static void CheckWingMotion(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    {
+        var Render = Gesture(poses, front, half, closed, "WingStretch");
         var rest = ReadLayer(front);
         Check(ReadLayer(Render(0)).SequenceEqual(rest), "展开前还原站姿");
         Check(ReadLayer(Render(.76, 0)).SequenceEqual(rest), "动作取消后不残留翼尖摆动");

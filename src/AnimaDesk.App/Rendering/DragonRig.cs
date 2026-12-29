@@ -16,7 +16,7 @@ internal sealed partial class PoseRenderer
         "M255,255 Q278,252 273,235 Q276,232 282,237 Q302,247 314,258 " +
         "L332,274 L331,284 L315,284 L280,282 L274,275 " +
         "Q273,265 261,259 L255,259 Z";
-    private const string Tail = "M232,368 Q252,373 271,355 L266,348 Q284,346 287,332 L265,305 L258,300 L265,287 L272,277 Q280,263 294,279 Q304,270 315,282 L345,319 L325,383 L274,400 L229,386 Z";
+    private const string Tail = "M235,370 Q252,373 271,355 L266,348 Q284,346 287,332 L265,305 L258,300 L265,287 L272,277 Q280,263 294,279 Q304,270 315,282 L345,319 L325,383 L274,400 L235,386 Z";
 
     private BitmapSource? _front;
     private readonly uint[] _wingLayer = new uint[W * H];
@@ -61,22 +61,13 @@ internal sealed partial class PoseRenderer
     }
 
     // 父节点固定在躯干上，向翼尖和尾尖逐渐增加转动权重。仅重绘各自的包围盒。
-    private void DrawAppendages(double wing, double bend, double tail)
+    private void DrawAppendages(double wing, double bend, TailPose tail)
     {
         Array.Copy(_joints, _parent, _joints.Length);
         BindWing(true, wing, bend);
         BindWing(false, wing, bend);
 
-        for (int y = 240; y <= 408; y += Grid)
-        for (int x = 208; x <= 368; x += Grid)
-        {
-            double reach = Ease(x, 293, 335) * Ease(y, 283, 320);
-            double curl = Ease(y, 371, 394) * Ease(x, 236, 276);
-            var root = _parent[y / Grid, x / Grid];
-            _joints[y / Grid, x / Grid] = (root.X - tail * (reach * .69 + curl * .25),
-                root.Y + tail * (.59 * reach - .32 * curl));
-        }
-        Sample(_tailLayer, 208, 368, 240, 408, true);
+        BindTail(tail);
     }
 
     private uint[]? _rising;
@@ -177,12 +168,11 @@ internal sealed partial class PoseRenderer
         if (_front == null) Bind(original, halfEyes);
         if (!SetPose(_front!, closedEyes)) return original;
         double t = pose.Seconds, weight = pose.Strength;
-        double tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, tail = 0, arms = 0, lag = 0;
+        double tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, arms = 0, lag = 0;
         switch (pose.Kind)
         {
             case DailyGesture.TailPeek:
-                // 尾尖先动，视线追过去。回头以后尾尖还有一次很小的摆动。
-                tail = Pulse(t, .43, 1.93, .90) * (15 + 6 * Math.Sin(6.9 * t));
+                // 尾巴先松开，视线稍后追过去。
                 turn = Pulse(t - .25, .55, 1.65, .65);
                 tilt = turn * .145;
                 nod = Pulse(t - .38, .46, 1.55, .54) * 10;
@@ -198,7 +188,6 @@ internal sealed partial class PoseRenderer
                 nod = 5 * Pulse(t, .22, .24, .25) - 9 * arms;
                 eyes = Pulse(t - .27, .20, 1.17, .23);
                 lag = Pulse(t - .44, .52, 1.32, .70);
-                tail = -5 * lag;
                 break;
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
@@ -210,7 +199,6 @@ internal sealed partial class PoseRenderer
                 nod = 12 * first + 21 * second - 6 * wake;
                 lag = Pulse(t - 1.34, .96, 1.2, .52);
                 wing = -8 * lag + 8 * wake;
-                tail = 5 * Pulse(t - 2.76, .27, .30, .44);
                 break;
         }
 
@@ -249,7 +237,7 @@ internal sealed partial class PoseRenderer
             _texture[i] = Blend(_pose[src], expression, (int)(256 * mask));
         }
         Sample(_texture, 0, W, 0, H, false);
-        DrawAppendages(wing * weight, bend * weight, tail * weight);
+        DrawAppendages(wing * weight, bend * weight, TailPose.For(pose));
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;
     }
