@@ -40,6 +40,9 @@ public sealed class AutonomousPetBrain
     private static readonly PetActionState[] LivelyEmotes =
         { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Jump, PetActionState.Wave };
 
+    private static readonly PetActionState[] StandingEmotes =
+        { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Wave };
+
     private readonly Random _random;
 
     private double _left;
@@ -49,6 +52,7 @@ public sealed class AutonomousPetBrain
     private double _vx;
     private double _vy;
     private long? _perchedId;
+    private ParkingMode _parkingMode;
     private bool _parked; // 手动放在空白处，保留位置直到再次拖动或明确起飞。
     private PetBehaviorPhase _phase = PetBehaviorPhase.Idle;
     private bool _facingRight = true;
@@ -179,11 +183,23 @@ public sealed class AutonomousPetBrain
     }
 
     /// <summary>
-    /// 松手：若脚底刚好贴近某可用平台（容差 16px、水平在平台内且速度不大）则直接落台回 Idle；
+    /// 原地站立时直接收翅，保持鼠标松开的位置。自由悬停时若脚底靠近平台且速度不大则吸附；
     /// 轻放到空白处则自由停放，只有甩出才进入 Fall。
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
+        if (_parkingMode == ParkingMode.StandInPlace)
+        {
+            // 不保留甩出速度，也不绑定脚下恰好经过的窗口。
+            _parked = true;
+            _perchedId = null;
+            KeepVisible(world);
+            _justLanded = _phase == PetBehaviorPhase.Dragged;
+            _landImpactVx = _landImpactVy = 0;
+            FoldWingsOrIdle();
+            return;
+        }
+
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         double foot = FootY;
         double cx = CenterX;
@@ -263,7 +279,8 @@ public sealed class AutonomousPetBrain
     /// <summary>外部或测试直接命令扑翅飞往指定落脚点（进入 Fly）。</summary>
     public void ForceFlyTo(PerchSurface targetSurface, double targetCenterX)
     {
-        StartFly(targetSurface, targetCenterX);
+        if (_parkingMode != ParkingMode.StandInPlace)
+            StartFly(targetSurface, targetCenterX);
     }
 
     /// <summary>
@@ -369,7 +386,8 @@ public sealed class AutonomousPetBrain
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
         PetActionState? desired = _phase switch
         {
-            PetBehaviorPhase.Idle when _parked && _availableAnimations?.Contains(PetActionState.Fly) == true
+            PetBehaviorPhase.Idle when _parked && _parkingMode == ParkingMode.FreeHover &&
+                _availableAnimations?.Contains(PetActionState.Fly) == true
                 => PetActionState.Fly,
             PetBehaviorPhase.Idle => PetActionState.Idle,
             PetBehaviorPhase.Walk => _walkDir >= 0 ? PetActionState.RunRight : PetActionState.RunLeft,
@@ -414,6 +432,17 @@ public sealed class AutonomousPetBrain
         }
         if (_parked)
         {
+            // 站立仍按陪伴模式和活跃频率做原地动作，不进入散步、跳跃或飞行分支。
+            if (_parkingMode == ParkingMode.StandInPlace && _random.NextDouble() < .6)
+            {
+                int count = _lastMode == CompanionMode.Quiet ? 2 : StandingEmotes.Length;
+                var gesture = StandingEmotes[(int)(_random.NextDouble() * count)];
+                if (_availableAnimations?.Contains(gesture) == true)
+                {
+                    EnterEmote(gesture, 3200);
+                    return;
+                }
+            }
             _decisionMs = RollIdleInterval();
             return;
         }
@@ -836,6 +865,11 @@ public sealed class AutonomousPetBrain
         _left = ClampCenter(CenterX, s) - _width * 0.5;
         _prevPerchLeft = s.Left;
         _prevPerchTopY = s.TopY;
+        FoldWingsOrIdle();
+    }
+
+    private void FoldWingsOrIdle()
+    {
         if (_currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
             EnterEmote(PetActionState.Land, 800);
         else
@@ -911,6 +945,20 @@ public sealed class AutonomousPetBrain
 
     private PetActionState PickLivelyEmote()
         => LivelyEmotes[(int)(_random.NextDouble() * LivelyEmotes.Length)];
+
+    /// <summary>切换停放方式时就地重新判断落点，不打断正在进行的拖拽。</summary>
+    public void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled)
+    {
+        if (_parkingMode == mode) return;
+        _parkingMode = mode;
+        if (_phase == PetBehaviorPhase.Dragged) return;
+
+        bool sleeping = _phase == PetBehaviorPhase.Sleep;
+        LeaveSeat();
+        _vx = _vy = 0;
+        EndDrag(world, windowPerchEnabled);
+        if (sleeping) EnterSleep();
+    }
 
     public void SetFrequency(ActivityFrequency frequency)
     {

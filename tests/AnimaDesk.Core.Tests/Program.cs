@@ -2235,6 +2235,91 @@ public static class Program
             }
         });
 
+        Run("原地站立只有拖动时展翅，甩出、靠近窗沿、贴地均原地收翅", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var animations = AnimSet(PetActionState.Idle, PetActionState.Fly, PetActionState.Land);
+            var b = NewBrain(new Random(29));
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Lively, true, true, animations);
+            True(Tick().RequestedAnimation is null, "启动不播放起落动画");
+            foreach (var y in new[] { 190, window.TopY - 208 * AutonomousPetBrain.FootRatio + 9,
+                         floor.TopY - 208 * AutonomousPetBrain.FootRatio - 6 })
+            {
+                b.BeginDrag(510, y);
+                Eq(PetActionState.Fly, Tick().RequestedAnimation, "拖起飞行");
+                b.UpdateDrag(565, y, 880, -710);
+                b.EndDrag(world, true);
+                var touch = Tick();
+                Eq(PetActionState.Land, touch.RequestedAnimation, "松手收翅");
+                True(touch.JustLanded && !Tick().JustLanded, "一次轻缓的着陆反馈");
+                b.NotifyOneShotCompleted();
+                Eq(PetActionState.Idle, Tick().RequestedAnimation, "收翅后站好");
+                b.ForceFlyTo(floor, 1360);
+                for (int i = 0; i < 3000; i++)
+                {
+                    var r = Tick();
+                    Near(565, r.Left, .001, "禁止横移");
+                    Near(y, r.Top, .001, "既不下坠也不吸附");
+                    True(r.Phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Emote, "只允许原地动作");
+                    True(r.PerchedSurfaceId is null && r.RequestedAnimation != PetActionState.Fly, "原地无飞行");
+                }
+            }
+        });
+
+        Run("空中切换站立立即停住，互动和睡醒回站姿，切回悬停能再飞", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain();
+            var animations = AnimSet(PetActionState.Idle, PetActionState.Fly, PetActionState.Land, PetActionState.Wave);
+            BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Quiet, true, false, animations);
+            b.ForceFlyTo(window, 600);
+            for (int i = 0; i < 20; i++) Tick();
+            var anchor = b.Body;
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            Eq(PetActionState.Land, Tick().RequestedAnimation, "空中收翅");
+            b.NotifyOneShotCompleted();
+            Tick();
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            Eq(PetActionState.Wave, Tick().RequestedAnimation, "仍可互动");
+            b.NotifyOneShotCompleted();
+            Eq(PetActionState.Idle, Tick().RequestedAnimation, "互动后站立");
+            b.EnterSleep();
+            Eq(PetBehaviorPhase.Sleep, Tick().Phase, "悬空入睡不跌落");
+            b.WakeUp();
+            Eq(PetActionState.Idle, Tick().RequestedAnimation, "醒来站立");
+            Near(anchor.Left, b.Body.Left, .001, "停在切换位置");
+            Near(anchor.Top, b.Body.Top, .001, "保持高度");
+            b.SetParkingMode(ParkingMode.FreeHover, world, true);
+            Eq(PetActionState.Fly, Tick().RequestedAnimation, "恢复悬停");
+            b.ForceFlyTo(floor, 1300);
+            Eq(PetBehaviorPhase.Fly, Tick().Phase, "恢复主动飞行");
+        });
+
+        Run("原地站立不跟随窗沿，切回自由悬停后恢复吸附、失足和甩出", () =>
+        {
+            var world = MakeSingleWorld(out _, out var window);
+            var b = NewBrain();
+            LandOn(b, window, world, true, 625);
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var staying = b.Step(50, world, CompanionMode.Lively, false);
+            Eq(PetBehaviorPhase.Idle, staying.Phase, "关闭停靠也不失足");
+            b.SetParkingMode(ParkingMode.FreeHover, world, true);
+            Eq(window.SurfaceId, b.Body.PerchedSurfaceId, "恢复吸附");
+            Eq(PetBehaviorPhase.Fall, b.Step(16, world, CompanionMode.Lively, false).Phase, "恢复失足");
+            b.BeginDrag(1010, 200);
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            Eq(PetBehaviorPhase.Dragged, b.Phase, "切换不抢拖拽");
+            b.UpdateDrag(1210, 210, 720, 0);
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Idle, b.Phase, "没有收翅图也能站住");
+            b.SetParkingMode(ParkingMode.FreeHover, world, true);
+            b.BeginDrag(1010, 200);
+            b.UpdateDrag(1210, 210, 720, 0);
+            b.EndDrag(world, true);
+            Eq(PetBehaviorPhase.Fall, b.Phase, "恢复甩出");
+        });
+
         Run("停靠窗沿自动解锁 SitDangle：高概率进入 Sit 晃腿 8~16 秒后回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);
