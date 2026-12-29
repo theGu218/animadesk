@@ -98,7 +98,7 @@ public static class Program
     {
         var world = MakeSingleWorld(out var floor, out _);
         var set = AnimSet(PetActionState.Idle, PetActionState.Fly, PetActionState.SitDangle);
-        Run("三种站姿小动作都能自主触发，安静模式不移动，不连续重复", () =>
+        Run("每种站姿小动作都能自主触发，安静模式不移动，不连续重复", () =>
         {
             var b = NewBrain(new Random(709));
             LandOn(b, floor, world, true, 800);
@@ -106,7 +106,7 @@ public static class Program
             b.SetFrequency(ActivityFrequency.VeryEnergetic);
             DailyGesture? last = null;
             var seen = new HashSet<DailyGesture>();
-            for (int i = 0; i < 4000; i++)
+            for (int i = 0; i < 40000; i++)
             {
                 var before = b.Phase;
                 b.Step(50, world, CompanionMode.Quiet, true, false, set);
@@ -118,7 +118,8 @@ public static class Program
                 }
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
-            Eq(3, seen.Count, "三种都出现");
+            True(seen.Count >= 8, "应包含新增的五个微动作");
+            Eq(Enum.GetValues<DailyGesture>().Length, seen.Count, "动作均可被选中");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>

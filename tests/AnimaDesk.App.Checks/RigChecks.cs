@@ -35,6 +35,32 @@ internal static partial class Program
         };
     }
 
+    private static void CheckDetails(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    {
+        var source = ReadLayer(front);
+        foreach (var (name, end, peak) in new[] {
+            ("SlowBlink", 1.6, .62), ("HeadTilt", 2.35, 1), ("ShyGlance", 2.1, .72),
+            ("TailSway", 2.4, .62), ("WingFlick", 1.45, .33) })
+        {
+            var render = Gesture(poses, front, half, closed, name);
+            foreach (var frame in new[] { render(0).Clone(), render(end).Clone(), render(peak, 0).Clone() })
+                Check(source.SequenceEqual(ReadLayer(frame)), $"{name} 关节复位");
+            var pose = ReadLayer(render(peak));
+            var changes = Enumerable.Range(0, pose.Length).Where(i => pose[i] != source[i]).ToArray();
+            Check(changes.Length > 250, $"{name} 应出现可见动作");
+            if (name == "WingFlick") Check(changes.All(i => i % Width < 145), "单翼不能误带右翼");
+            if (name == "TailSway") Check(changes.All(i => i / Width > 270), "尾巴轻摆时身体静止");
+            if (name == "HeadTilt")
+            {
+                var follow = ReadLayer(render(1.93));
+                int Area(int x, int y, int w, int h) => Enumerable.Range(y, h).Sum(row =>
+                    Enumerable.Range(row * Width + x, w).Count(i => follow[i] != source[i]));
+                Check(Area(150, 45, 62, 30) > 20 && Area(70, 205, 55, 73) > 20, "呆毛和侧发继续跟随");
+                Check(Area(138, 180, 94, 25) == 0, "回弹不拉动眼睛");
+            }
+        }
+    }
+
     private static void CheckExpression(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
     {
         var render = Gesture(poses, front, half, closed, "TailPeek");

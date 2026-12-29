@@ -1,6 +1,10 @@
 namespace AnimaDesk.Core.Logic;
 
-internal enum DailyGesture { TailPeek, WingStretch, DrowsyNod }
+internal enum DailyGesture
+{
+    TailPeek, WingStretch, DrowsyNod,
+    SlowBlink, HeadTilt, ShyGlance, TailSway, WingFlick
+}
 
 internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, double Strength)
 {
@@ -9,6 +13,11 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
         DailyGesture.TailPeek => 2950,
         DailyGesture.WingStretch => 2620,
         DailyGesture.DrowsyNod => 3550,
+        DailyGesture.SlowBlink => 1600,
+        DailyGesture.HeadTilt => 2350,
+        DailyGesture.ShyGlance => 2100,
+        DailyGesture.TailSway => 2400,
+        DailyGesture.WingFlick => 1450,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 }

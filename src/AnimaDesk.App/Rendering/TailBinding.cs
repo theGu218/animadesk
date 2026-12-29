@@ -14,6 +14,8 @@ internal sealed partial class PoseRenderer
             {
                 DailyGesture.TailPeek => Pulse(time, .52, 1.73, .79) *
                     (.84 + .16 * Math.Cos((time - .56) * 6.2)),
+                DailyGesture.TailSway => .62 * Pulse(time, .56, .68, .59) +
+                    .34 * Pulse(time - 1.12, .44, .49, .54),
                 DailyGesture.WingStretch => -.18 * Pulse(time - .44, .52, 1.20, .56),
                 DailyGesture.DrowsyNod => .20 * Pulse(time - 2.68, .24, .30, .36),
                 _ => 0

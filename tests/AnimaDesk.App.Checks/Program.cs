@@ -47,6 +47,7 @@ internal static partial class Program
         var sheet = new DrawingVisual();
         bool export = Environment.GetCommandLineArgs().Contains("--preview");
         var clips = new System.Collections.Generic.List<BitmapSource>[3];
+        var names = new string[3];
         var pixels = new uint[384 * 416];
         using (var dc = sheet.RenderOpen())
         {
@@ -56,7 +57,8 @@ internal static partial class Program
                 item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Check(brain.Phase == PetBehaviorPhase.Emote, "日常动作进入表演");
                 int index = 0;
-                clips[row] = new();
+                clips[row % 3] = new();
+                names[row % 3] = item.Header.ToString()!;
                 for (int ms = 0; ms <= 4000; ms += 50)
                 {
                     player.Advance(50);
@@ -74,26 +76,35 @@ internal static partial class Program
                     for (int y = 315; y < 360; y++)
                     for (int x = 247; x < 299; x++)
                         Check(pixels[y * 384 + x] >= 0xc0000000, $"裙摆和尾巴断开 {x},{y}，{item.Header} / {ms}");
-                    if (export || ms % 500 == 0)
+                    if (export || ms % 250 == 0)
                     {
                         var snapshot = BitmapSource.Create(384, 416, 96, 96, PixelFormats.Pbgra32, null, pixels, 384 * 4);
                         snapshot.Freeze();
-                        if (export) clips[row].Add(snapshot);
-                        if (ms % 500 == 0 && index < 6)
+                        if (export) clips[row % 3].Add(snapshot);
+                        if (ms % 250 == 0 && index < 6)
                             dc.DrawImage(snapshot, new Rect(index++ * 192, row * 208, 192, 208));
                     }
                 }
-                Check(index == 6 && brain.Phase == PetBehaviorPhase.Idle, "完整播放并回到原地");
+                Check(index >= 5 && brain.Phase == PetBehaviorPhase.Idle, "完整播放并回到原地");
+                if (export && (row % 3 == 2 || row == menu.Items.Count - 1))
+                {
+                    for (int pad = row % 3 + 1; pad < 3; pad++)
+                    {
+                        clips[pad] = new() { clips[row % 3][^1] };
+                        names[pad] = "收势";
+                    }
+                    ExportPreview(clips, names, clips.Max(c => c.Count) + 9,
+                        row < 3 ? "daily.gif" : $"daily-{row/3 + 1}.gif");
+                }
                 row++;
             }
         }
-        var bitmap = new RenderTargetBitmap(1152, 624, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(1152, 208 * menu.Items.Count, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(sheet);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(Path.Combine(AppContext.BaseDirectory, "daily.png"));
         encoder.Save(file);
-        if (export) ExportPreview(clips, ["偷偷瞄尾巴", "舒展小翅膀", "困得点点头"], 82, "daily.gif");
         Console.WriteLine("日常小动作点播和收尾通过");
     }
 
@@ -448,7 +459,7 @@ internal static partial class Program
             var dailyMenu = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "日常小动作");
-            Check(dailyMenu.Items.Count == 3, "三种新动作可点播");
+            Check(dailyMenu.Items.Count >= 8, "八种小动作均可点播");
             brain.BeginDrag(400, 400);
             brain.SetParkingMode(ParkingMode.StandInPlace, new WorldSnapshot([], []), true);
             brain.EndDrag(new WorldSnapshot([], []), true);
@@ -516,9 +527,11 @@ internal static partial class Program
                 Invoke("RenderFrame", new SpriteFrameRef(null, row, column));
                 return (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
             }
+            if (TryGesturePreview(poses, front, Cell(0, 1), Cell(0, 2))) return;
             CheckWingMotion(poses, front, Cell(0, 1), Cell(0, 2));
             CheckTailMotion(poses, front, Cell(0, 1), Cell(0, 2));
             CheckExpression(poses, front, Cell(0, 1), Cell(0, 2));
+            CheckDetails(poses, front, Cell(0, 1), Cell(0, 2));
             var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
             {

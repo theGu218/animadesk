@@ -723,6 +723,11 @@ public partial class MainWindow : Window
             AddDaily("偷偷瞄尾巴", DailyGesture.TailPeek);
             AddDaily("舒展小翅膀", DailyGesture.WingStretch);
             AddDaily("困得点点头", DailyGesture.DrowsyNod);
+            AddDaily("慢悠悠地眨眼", DailyGesture.SlowBlink);
+            AddDaily("歪头观察", DailyGesture.HeadTilt);
+            AddDaily("偷偷看你", DailyGesture.ShyGlance);
+            AddDaily("轻摆尾尖", DailyGesture.TailSway);
+            AddDaily("抖抖一侧翅膀", DailyGesture.WingFlick);
             actionRoot.Items.Add(_dailyMenu);
         }
         actionRoot.Items.Add(MakeActionItem("挥手打招呼", PetActionState.Wave));

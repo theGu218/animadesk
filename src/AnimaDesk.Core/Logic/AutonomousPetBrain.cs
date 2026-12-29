@@ -129,18 +129,22 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
+    private static readonly DailyGesture[] DailyChoices = Enum.GetValues<DailyGesture>();
+
     private DailyGesture PickDaily()
     {
-        double roll = _random.NextDouble();
-        bool sleepy = Personality.Mood == CompanionMood.Sleepy;
-        return _lastDaily switch
-        {
-            DailyGesture.DrowsyNod => roll < .5 ? DailyGesture.WingStretch : DailyGesture.TailPeek,
-            DailyGesture.WingStretch => roll < (sleepy ? .75 : .4) ? DailyGesture.DrowsyNod : DailyGesture.TailPeek,
-            DailyGesture.TailPeek => roll < (sleepy ? .75 : .4) ? DailyGesture.DrowsyNod : DailyGesture.WingStretch,
-            _ => roll < .33 ? DailyGesture.TailPeek : roll < .66 ? DailyGesture.WingStretch : DailyGesture.DrowsyNod
-        };
+        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头。
+        int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
+            Personality.Mood == CompanionMood.Sleepy &&
+                kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink ? 4 : 1;
+        int total = 0;
+        foreach (var choice in DailyChoices) total += Weight(choice);
+        int roll = (int)(_random.NextDouble() * total);
+        foreach (var choice in DailyChoices)
+            if ((roll -= Weight(choice)) < 0) return choice;
+        throw new InvalidOperationException("没有可用的日常动作");
     }
+
     internal CompanionPersonality Personality { get; } = new();
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private PetActionState? _lastActivity;

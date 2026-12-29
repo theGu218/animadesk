@@ -61,11 +61,11 @@ internal sealed partial class PoseRenderer
     }
 
     // 父节点固定在躯干上，向翼尖和尾尖逐渐增加转动权重。仅重绘各自的包围盒。
-    private void DrawAppendages(double wing, double bend, TailPose tail)
+    private void DrawAppendages(double wing, double bend, TailPose tail, bool leftOnly)
     {
         Array.Copy(_joints, _parent, _joints.Length);
         BindWing(true, wing, bend);
-        BindWing(false, wing, bend);
+        BindWing(false, leftOnly ? 0 : wing, leftOnly ? 0 : bend);
 
         BindTail(tail);
     }
@@ -171,6 +171,30 @@ internal sealed partial class PoseRenderer
         double gaze = 0, tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, arms = 0, lag = 0;
         switch (pose.Kind)
         {
+            case DailyGesture.SlowBlink:
+                eyes = Pulse(t - .18, .39, .64, .57);
+                nod = 2 * Pulse(t - .09, .58, .77, .67);
+                break;
+            case DailyGesture.HeadTilt:
+                gaze = -Pulse(t - .07, .22, 1.15, .38);
+                turn = -.42 * Pulse(t - .18, .54, 1.08, .55);
+                tilt = -.115 * Pulse(t - .2, .54, 1.11, .55);
+                nod = -3 * Pulse(t - .23, .51, .87, .6);
+                eyes = Pulse(t - 1.42, .10, .14, .18);
+                break;
+            case DailyGesture.ShyGlance:
+                gaze = Pulse(t - .04, .18, .78, .21) - .6 * Pulse(t - 1.06, .17, .33, .31);
+                turn = .56 * Pulse(t - .19, .4, .94, .48);
+                tilt = .048 * turn;
+                nod = 5 * Pulse(t - .87, .4, .56, .56);
+                eyes = Pulse(t - .92, .11, .19, .22);
+                break;
+            case DailyGesture.WingFlick:
+                static double Flick(double time) => 17 * Pulse(time - .09, .2, .24, .27)
+                    + 9 * Pulse(time - .6, .17, .19, .29);
+                wing = Flick(t);
+                bend = .68 * Flick(t - .095);
+                break;
             case DailyGesture.TailPeek:
                 // 尾巴先松开，视线稍后追过去。
                 gaze = Pulse(t - .11, .17, 1.85, .37);
@@ -188,7 +212,6 @@ internal sealed partial class PoseRenderer
                 arms = Pulse(t - .19, .64, 1.29, .78);
                 nod = 5 * Pulse(t, .22, .24, .25) - 9 * arms;
                 eyes = Pulse(t - .27, .20, 1.17, .23);
-                lag = Pulse(t - .44, .52, 1.32, .70);
                 break;
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
@@ -203,6 +226,7 @@ internal sealed partial class PoseRenderer
                 break;
         }
 
+        var hair = HairMotion.At(pose);
         double angle = tilt * weight, cos = Math.Cos(angle), sin = Math.Sin(angle);
         double down = nod * weight, side = turn * weight;
         double shoulder = (nod * .29 - arms * 3) * weight;
@@ -213,22 +237,22 @@ internal sealed partial class PoseRenderer
         for (int x = 0; x <= W; x += Grid)
         {
             double head = Ease(y, 252, 202);
-            double hair = Zone(x, y, x < 186 ? 101 : 275, 232, 46, 69);
             double dir = x < 186 ? -1 : 1;
             double sleeve = Zone(x, y, dir < 0 ? 129 : 246, 297, 41, 48);
             double chest = Ease(y, 361, 237);
             double u = x - 186 - 11 * side, v = y - 224 - down;
             double dx = (186 + cos * u + sin * v - x) * head - rootX * (1 - head) * chest
-                + side * head * (x - 186) * .065 + (turn - lag) * 5 * hair * weight
+                + side * head * (x - 186) * .065
                 - dir * 8 * arms * weight * sleeve;
             double dy = (224 - sin * u + cos * v - y) * head - shoulder * (1 - head) * chest
-                + 4 * arms * weight * sleeve + 3 * hair * (turn - lag) * weight;
+                + 4 * arms * weight * sleeve;
+            hair.Apply(x, y, ref dx, ref dy);
             _joints[y / Grid, x / Grid] = (dx, dy);
         }
 
-        Expression(eyes * weight, 3 * gaze * weight, 2 * gaze * weight);
+        Expression(eyes * weight, 3 * gaze * weight, (pose.Kind == DailyGesture.TailPeek ? 2 : -.65) * gaze * weight);
         Sample(_texture, 0, W, 0, H, false);
-        DrawAppendages(wing * weight, bend * weight, TailPose.For(pose));
+        DrawAppendages(wing * weight, bend * weight, TailPose.For(pose), pose.Kind == DailyGesture.WingFlick);
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;
     }
