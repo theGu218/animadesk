@@ -84,6 +84,7 @@ internal sealed partial class PoseRenderer
         double feet = Ease(progress, .12, .88);
         double tail = Ease(progress, .24, 1);
         double dip = 11 * Math.Pow(Math.Sin(Math.PI * progress), 2);
+        double bend = Pulse(progress - .08, .36, .42, .42);
 
         void Align(bool fromSeat)
         {
@@ -114,50 +115,59 @@ internal sealed partial class PoseRenderer
                 dy += cuff * (6 * (sleeves - origin) + dip * .42 - dy);
                 dx += shoe * ((side < 0 ? -2 : -7) * (feet - origin) - dx);
                 dy += shoe * (4 * (feet - origin) - dy);
+                // 屈膝时膝盖相向，鞋尖略微外分。手先向下撑，再把裙摆向两侧带开。
+                double knee = Zone(x, y, side < 0 ? 167 : 204, 348, 28, 34);
+                dx += side * bend * (2 * shoe - 4 * knee + 3 * cuff);
+                dy += bend * (3 * knee + 3 * cuff);
                 dx += train * (20 * (tail - origin) - dx);
                 dy += train * (9 * (tail - origin) - dy);
                 _joints[y / Grid, x / Grid] = (-dx, -dy);
             }
         }
 
-        // 交接区外只采样一张原画。
-        const double rim = .555, palmLead = .038, lapDelay = .035, feather = .013;
-        const int waist = 248;
-        if (progress < rim - palmLead - feather || progress >= rim + lapDelay + feather)
+        // 按落手、屈膝、下摆落定的次序交接图层。上下行沿同一进度反向取样。
+        const double rim = .555;
+        const int waist = 246;
+        if (progress < .33 || progress >= .80)
         {
             bool useSeat = progress >= rim;
             Align(useSeat);
             Sample(useSeat ? _eyes : _pose, 0, W, 0, H, false);
-            _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
-            return _frame;
         }
-        _rising ??= new uint[(H - waist) * W];
-        Align(false);
-        Sample(_pose, 0, W, progress < rim ? 0 : waist, H, false);
-        Array.Copy(_output, waist * W, _rising, 0, _rising.Length);
-        Align(true);
-        Sample(_eyes, 0, W, progress < rim ? waist : 0, H, false);
-        for (int y = waist; y < H; y++)
+        else
         {
-            // 整圈外沿同时换姿，避免从中间横切头发、裙角或尾巴。
-            double lap = Ease(y, 290, 363);
-            for (int i = y * W; i < (y + 1) * W; i++)
+            _rising ??= new uint[(H - waist) * W];
+            Align(false);
+            Sample(_pose, 0, W, progress < rim ? 0 : waist, H, false);
+            Array.Copy(_output, waist * W, _rising, 0, _rising.Length);
+            Align(true);
+            Sample(_eyes, 0, W, progress < rim ? waist : 0, H, false);
+            for (int y = waist; y < H; y++)
             {
-                uint standing = _rising[i - waist * W], sitting = _output[i];
-                if (Math.Min(standing, sitting) < 0xf0000000)
+                double drop = Math.Clamp((y - 285) / 112.0, 0, 1);
+                double lap = Ease(y, 288, 322) * Ease(y, 380, 356);
+                for (int x = 0; x < W; x++)
                 {
-                    if (progress < rim) _output[i] = standing;
-                    continue;
+                    int i = y * W + x;
+                    uint standing = _rising[i - waist * W], sitting = _output[i];
+                    if (standing == sitting) continue;
+                    double palm = Zone(x, y, x < 186 ? 124 : 251, 308, 49, 42);
+                    double panel = lap * Ease(Math.Abs(x - 184), 64, 22);
+                    // 袖口先稳住。从大腿上方向下逐行放开裙面，最后是身后的尾尖。
+                    double contact = .456 + .183 * drop + .067 * Ease(x, 208, 322)
+                        - .076 * palm + panel * (.0018 * (y - 329) + .036);
+                    // 两侧是上提的裙角。让下缘先收，避免先换上半部而在下方留下孤立的描边。
+                    double edge = Ease(Math.Abs(x - 184), 40, 75) * Ease(y, 308, 345);
+                    contact += edge * (.65 - .14 * drop + .06 * Ease(x, 226, 313) - contact);
+                    double curl = Ease(y, 319, 353) * Ease(x, 215, 241);
+                    // 沿尾尖的斜弧逐步露出裙底的空隙，避免垂直截断尾巴。
+                    double arc = Math.Clamp((x - 242 + .73 * (y - 367) - .065 * (y - 367) * (y - 367)) / 95, 0, 1);
+                    contact += curl * (.478 + .19 * arc - contact);
+                    double soft = Math.Min(standing, sitting) < 0xf0000000 ? .006 : .034;
+                    if (progress <= contact - soft) _output[i] = standing;
+                    else if (progress < contact + soft)
+                        _output[i] = Blend(standing, sitting, (int)(256 * Ease(progress, contact - soft, contact + soft)));
                 }
-                // 掌心先接触，前裙沿膝盖展开。只在关节周围柔化接缝，外沿不参与叠化。
-                int x = i % W;
-                double palm = Zone(x, y, x < 186 ? 124 : 251, 308, 46, 45);
-                double panel = Zone(x, y, 186, 341, 77, 54) * lap;
-                double contact = rim + lapDelay * panel - palmLead * palm;
-                double soft = feather * Ease(Math.Abs(contact - rim), 0, .009);
-                if (progress < contact - soft) _output[i] = standing;
-                else if (progress < contact + soft)
-                    _output[i] = Blend(standing, sitting, (int)(256 * Ease(progress, contact - soft, contact + soft)));
             }
         }
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);

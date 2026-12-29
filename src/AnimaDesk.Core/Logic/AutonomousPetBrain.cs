@@ -94,6 +94,7 @@ public sealed class AutonomousPetBrain
     private bool NeedsSeat => _perchedId is long id && _seatedEdges.Contains(id);
     private double _seatProgress;
     private double _seatDrop;
+    private bool _detachedWhileStudying;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     internal bool HoldingPose { get; set; }
     internal bool DailyGesturesEnabled { get; set; }
@@ -874,6 +875,10 @@ public sealed class AutonomousPetBrain
     {
         if (_parkingMode == ParkingMode.StandInPlace)
         {
+            // 解绑后不再按窗沿计算坐姿偏移。把上帧可见位置变为停放点，保留收腿进度。
+            _detachedWhileStudying = _phase == PetBehaviorPhase.Activity && (_seatDrop > 0 || _seatProgress == 1);
+            _top += _seatDrop;
+            _seatDrop = 0;
             _perchedId = null;
             _parked = true;
             _vx = _vy = 0;
@@ -974,7 +979,8 @@ public sealed class AutonomousPetBrain
         return null;
     }
 
-    private bool RiseAfterActivity => _seatDrop > 0 &&
+    // 已在窗沿坐稳的学习动作保持空手末帧，关窗后也从完整收腿动作的开头起身。
+    private bool RiseAfterActivity => (_seatDrop > 0 || _detachedWhileStudying) &&
         _availableAnimations?.Contains(PetActionState.SitDangle) == true;
 
     // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
@@ -1021,6 +1027,7 @@ public sealed class AutonomousPetBrain
     // 播放完整的阅读或编程动作，由播放完成回调收尾。
     private void EnterActivity(PetActionState state)
     {
+        _detachedWhileStudying = false;
         _phase = PetBehaviorPhase.Activity;
         _activityState = state;
         _lastActivity = _lastChoice = state;

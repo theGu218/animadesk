@@ -37,6 +37,7 @@ public static class Program
         RunCadenceChecks(manifest);
         RunDailyGestureTests();
         RunSeatBlendTests(manifest);
+        RunMovingSeatTests(manifest);
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -90,6 +91,123 @@ public static class Program
                 else True(b.SeatTransition(player) is > .4 and < .6, "地面利用最后一帧起身");
                 b.BeginDrag(0, 0);
                 True(b.SeatTransition(player) == null, "拖起取消过渡");
+            }
+        });
+    }
+
+    private static void RunMovingSeatTests(CharacterManifest manifest)
+    {
+        var world = MakeSingleWorld(out var floor, out var edge);
+        var set = manifest.Animations.Keys.ToHashSet();
+        // 复现窗口每帧顺序，播放完毕的回调发生在大脑决定下一姿势之前。
+        BehaviorStepResult Tick(AutonomousPetBrain b, SpriteTimelinePlayer player, WorldSnapshot current,
+            int ms = 10, bool perch = true)
+        {
+            player.Advance(ms);
+            b.HoldingPose = player.Patting;
+            var step = b.Step(ms, current, CompanionMode.Quiet, perch, false, set);
+            if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+            return step;
+        }
+
+        Run("原地站立在学习和收腿时关窗或关闭停靠，保留可见位置和进度", () =>
+        {
+            foreach (var state in new[] { PetActionState.ReadBook, PetActionState.Coding })
+            foreach (bool closing in new[] { true, false })
+            foreach (int? fromEnd in new int?[] { null, -45, 140 })
+            {
+                var b = NewBrain();
+                b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+                LandOn(b, edge, world, true, 640);
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                b.NotifyOneShotStarted(state);
+                Tick(b, player, world);
+                int length = manifest.Animations[state].Frames.Sum(f => f.DurationMs);
+                bool rising = fromEnd > 0;
+                int elapsed = (length + fromEnd) ?? 1060;
+                for (int t = 0; t < elapsed; t += 10) Tick(b, player, world, Math.Min(10, elapsed - t));
+                var before = Tick(b, player, world);
+                Eq(rising ? PetBehaviorPhase.Sit : PetBehaviorPhase.Activity, before.Phase, "脱离前阶段");
+                int index = player.CurrentFrameIndex;
+                double progress = player.FrameProgress;
+                var current = closing ? new WorldSnapshot(world.WorkAreas, [floor]) : world;
+                var after = Tick(b, player, current, 1, perch: closing);
+                True(after.PerchedSurfaceId == null && after.RequestedAnimation == null, "解绑不重播");
+                Near(before.Top, after.Top, .01, "脱离时不应丢失裙面至鞋底的偏移");
+                Eq(before.Phase, after.Phase, "保留当前阶段");
+                Eq(index, player.CurrentFrameIndex, "保留当前帧");
+                True(player.FrameProgress > progress, "帧内时间继续");
+                if (rising) True(b.SeatTransition(player) is > 0 and < 1, "收腿不中断");
+                if (fromEnd == -45)
+                {
+                    True(b.SeatTransition(player) == null, "末帧解绑不应直接跳到已站起的姿势");
+                    for (int i = 0; i < 6; i++) Tick(b, player, current, perch: closing);
+                    True(b.SeatTransition(player) is > .8 and < 1, "末帧后再平顺起身");
+                }
+            }
+        });
+
+        Run("移动窗沿跨越站姿净空，摸头后继续学习，结束时留在低窗沿", () =>
+        {
+            var start = edge with { TopY = 202 };
+            var high = new WorldSnapshot(world.WorkAreas, [floor, start]);
+            var low = new WorldSnapshot(world.WorkAreas,
+                [floor, start with { Left = start.Left + 41, Right = start.Right + 41, TopY = 200 }]);
+            foreach (var state in new[] { PetActionState.ReadBook, PetActionState.Coding })
+            {
+                var b = NewBrain();
+                LandOn(b, start, high, true, 640);
+                var player = new SpriteTimelinePlayer(manifest);
+                int completed = 0;
+                player.OneShotCompleted += _ => { completed++; b.NotifyOneShotCompleted(); };
+                b.NotifyOneShotStarted(state);
+                Tick(b, player, high);
+                for (int i = 0; i < 106; i++) Tick(b, player, high);
+                var before = Tick(b, player, high);
+                True(player.RequestHeadPat() && player.Patting, "坐稳后摸头");
+                double progress = player.FrameProgress;
+                for (int t = 0; t < SpriteTimelinePlayer.PatDurationMs; t += 10)
+                {
+                    bool moved = t < 500 || t >= 1200;
+                    var step = Tick(b, player, moved ? low : high);
+                    Near(before.Top - (moved ? 2 : 0), step.Top, .01, "不重复下沉");
+                    Near(before.Left + (moved ? 41 : 0), step.Left, .01, "跟随平移");
+                    Near(progress, player.FrameProgress, .001, "保留摸头前的帧内时间");
+                    True(player.CurrentState == state && b.SeatTransition(player) == null, "不闪回站姿");
+                }
+                True(!player.Patting, "摸头结束");
+                Tick(b, player, low);
+                True(player.FrameProgress > progress, "原帧接着播放");
+                for (int i = 0; i < 1600 && completed == 0; i++) Tick(b, player, low);
+                Eq(1, completed, "只触发一次结束回调");
+                Eq(PetActionState.SitDangle, player.CurrentState, "只够坐时留在原位晃腿");
+                Near(before.Top - 2, Tick(b, player, low).Top, .01, "结束后位置稳定");
+            }
+        });
+
+        Run("晃腿、读书、编程的坐下与起身各时点抓起，过渡不残留", () =>
+        {
+            foreach (var state in new[] { PetActionState.SitDangle, PetActionState.ReadBook, PetActionState.Coding })
+            foreach (bool rising in new[] { false, true })
+            foreach (int offset in new[] { 20, 130, 220 })
+            {
+                var b = NewBrain();
+                LandOn(b, edge, world, true, 640);
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                b.NotifyOneShotStarted(state);
+                var step = Tick(b, player, world);
+                int riseAt = state == PetActionState.SitDangle ? 7200 - 320 - 10 :
+                    manifest.Animations[state].Frames.Sum(f => f.DurationMs);
+                int elapsed = offset + (rising ? riseAt : 0);
+                for (int t = 0; t < elapsed; t += 10) step = Tick(b, player, world, Math.Min(10, elapsed - t));
+                True(b.SeatTransition(player) is > 0 and < 1, $"拖起前在过渡中 {state}/{rising}/{offset}");
+                b.BeginDrag(step.Left, step.Top);
+                var held = Tick(b, player, world);
+                Eq(PetActionState.Fly, player.CurrentState, "马上切入飞行");
+                True(b.SeatTransition(player) == null && held.PerchedSurfaceId == null, "清空站坐过渡");
+                Near(step.Top, held.Top, .01, "拖起不偏移");
             }
         });
     }

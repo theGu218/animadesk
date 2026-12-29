@@ -254,6 +254,34 @@ internal static partial class Program
             var animation = model.Animations[state];
             var target = Render(animation.Frames[0].ToFrameRef(animation.Sheet));
             int limit = Math.Max(GhostPixels(standing), GhostPixels(target));
+            var previous = ReadLayer(SampleSeat(target, .35));
+            int jumps = 0, knee = 0;
+            for (int n = 36; n <= 78; n++)
+            {
+                var current = ReadLayer(SampleSeat(target, n / 100.0));
+                Check(current.Skip(280 * Width).Count(p => p >> 24 is > 40 and < 215) < 1350,
+                    $"站坐 {n}% 裙边半透明面积过大");
+                int edges = 0, cloth = 0;
+                for (int i = 280 * Width; i < 406 * Width; i++)
+                {
+                    if (Math.Abs((int)(current[i] >> 24) - (int)(previous[i] >> 24)) > 160) edges++;
+                    if (i % Width is >= 145 and <= 224 && i / Width is >= 316 and <= 365 &&
+                        Math.Abs((int)(current[i] & 255) - (int)(previous[i] & 255)) > 42) cloth++;
+                }
+                jumps = Math.Max(jumps, edges);
+                knee = Math.Max(knee, cloth);
+                previous = current;
+            }
+            Console.WriteLine($"{state} 站坐每百分之一进度，外沿跳变峰值 {jumps}，膝部 {knee}");
+            Check(jumps < 1100 && knee < 120, "坐下时不应整圈换裙摆或瞬间盖住膝盖");
+            var end = Render(animation.Frames[^1].ToFrameRef(animation.Sheet));
+            for (int n = 10; n >= 0; n--)
+            {
+                var image = SampleSeat(end, n / 10.0);
+                Check(GhostPixels(image) <= Math.Max(GhostPixels(end), limit) * 2,
+                    $"{state} 起身时衣摆重影");
+                if (n == 0) Check(image == standing, "起身后复用原画");
+            }
             int peak = 0;
             double last = EyeCenter(standing);
             for (int n = 0; n <= 40; n++)
