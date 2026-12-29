@@ -317,8 +317,9 @@ public partial class MainWindow : Window
 
         if (step.Phase != PetBehaviorPhase.Walk && step.RequestedAnimation.HasValue)
         {
-            bool departing = step.Phase == PetBehaviorPhase.Fly && prevPhase == PetBehaviorPhase.Idle &&
-                _player.CurrentState is PetActionState.Idle or PetActionState.Blink &&
+            // 菜单点播会在本帧开始前进入飞行，以当前画面判断是否仍站立。
+            bool departing = step.Phase == PetBehaviorPhase.Fly &&
+                (_player.CurrentState is PetActionState.Idle or PetActionState.Blink) &&
                 HasDragonRig && _slicer.AvailableAnimations.Contains(PetActionState.Land);
             _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
             if (departing) _player.OpenWings();
@@ -344,9 +345,10 @@ public partial class MainWindow : Window
             _gazeTracker.Reset();
         }
 
-        // 振翅、收翅和坐姿共用原画五官，眨眼不打断肢体动作。
+        // 站坐交接时脸随颈部下沉，固定位置的眼皮要等坐稳后才能叠加。
         bool flying = _player.CurrentState == PetActionState.Fly;
-        if ((flying || _player.CurrentState is PetActionState.Land or PetActionState.SitDangle) &&
+        bool seated = _player.CurrentState == PetActionState.SitDangle && _brain.SeatTransition(_player) == null;
+        if ((flying || _player.CurrentState == PetActionState.Land || seated) &&
             _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
         {
             if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);

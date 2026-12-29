@@ -17,7 +17,7 @@ public sealed class SpriteTimelinePlayer
     private int _foldAtLaunch;
     private int OpeningIndex => _foldAtLaunch + (int)Math.Ceiling(_openingMs / OpenWingFrameMs);
 
-    // 只在站立自主起飞时调用。收翅序列反向展开，到与飞行首帧相同的翼角再交给振翅循环。
+    // 只在站姿起飞时调用。收翅序列反向展开，到与飞行首帧相同的翼角再交给振翅循环。
     internal void OpenWings()
     {
         if (CurrentState != PetActionState.Fly || _frameIndex != 0 || _manifest.Id != "gpt-dragon" ||

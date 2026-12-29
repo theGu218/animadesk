@@ -339,6 +339,15 @@ internal static class Program
                 }
                 Check(checkedContact && brain.Phase == PetBehaviorPhase.Idle && player.CurrentState == PetActionState.Idle &&
                     clips[c].Count > 20, "散步应在原画站姿自然结束");
+                if (c == 2)
+                {
+                    brain.ForceFlyTo(floor, 500);
+                    typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
+                    var fold = model.Animations[PetActionState.Land];
+                    Check(player.CurrentState == PetActionState.Fly &&
+                        player.CurrentFrameRef == fold.Frames[^1].ToFrameRef(fold.Sheet), "从站姿点播飞往别处也要先展开翅膀");
+                    player.Play(PetActionState.Idle);
+                }
             }
         }
         finally
@@ -446,6 +455,24 @@ internal static class Program
             var originalMode = cfg.Parking;
             cfg.Parking = ParkingMode.StandInPlace;
             CheckDaily(pet, model, brain, dailyMenu);
+            Invoke("PlayInteraction", PetActionState.SitDangle);
+            Invoke("OnTick", pet, EventArgs.Empty);
+            var extraEyes = Field<SpriteTimelinePlayer>(pet, "_flightEyes");
+            extraEyes.Play(PetActionState.FlyBlink);
+            extraEyes.Advance(60);
+            Invoke("OnTick", pet, EventArgs.Empty);
+            Check(brain.Phase == PetBehaviorPhase.Sit &&
+                ((Image)pet.FindName("SpriteImage")).Source is WriteableBitmap, "晃腿开始时正在屈膝");
+            Check(((Image)pet.FindName("FlightEyes")).Source == null, "头部下沉时固定眨眼层不能盖在眉毛上");
+            var emptyWorld = new WorldSnapshot([], []);
+            var available = model.Animations.Keys.ToHashSet();
+            for (int i = 0; i < 4; i++)
+                brain.Step(100, emptyWorld, CompanionMode.Quiet, true, false, available);
+            extraEyes.Play(PetActionState.FlyBlink, true);
+            Invoke("OnTick", pet, EventArgs.Empty);
+            Check(((Image)pet.FindName("FlightEyes")).Source != null, "坐稳后应恢复眨眼");
+            brain.BeginDrag(400, 400);
+            brain.EndDrag(new WorldSnapshot([], []), true);
             cfg.Parking = originalMode;
             brain.SetParkingMode(originalMode, new WorldSnapshot([], []), true);
             var player = Field<SpriteTimelinePlayer>(pet, "_player");
