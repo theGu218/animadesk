@@ -298,6 +298,10 @@ internal static partial class Program
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var startWalk = typeof(AutonomousPetBrain).GetMethod("StartWalk", flags)!;
+        var move = typeof(MainWindow).GetMethod("MoveIfNeeded", flags)!;
+        var origin = pet.PointToScreen(default);
+        var area = Forms.Screen.PrimaryScreen!.WorkingArea;
+        double worst = 0;
         var brainField = typeof(MainWindow).GetField("_brain", flags)!;
         var saved = brainField.GetValue(pet);
         var player = Field<SpriteTimelinePlayer>(pet, "_player");
@@ -324,9 +328,13 @@ internal static partial class Program
                 player.Play(PetActionState.Idle, true);
                 render.Invoke(pet, [player.CurrentFrameRef]);
                 clips[c] = new() { ((BitmapSource)sprite.Source).Clone() };
+                brain.Step(1, world, CompanionMode.Quiet, true, false, available);
+                var personality = typeof(AutonomousPetBrain).GetProperty("Personality", flags)!.GetValue(brain)!;
+                personality.GetType().GetMethod("Update", flags)!.Invoke(personality, [new PetSettings(), c == 2 ? 1 : 12, 1000L]);
+                if (c == 1) personality.GetType().GetMethod("Pat", flags)!.Invoke(personality, [1000L]);
                 startWalk.Invoke(brain, [960.0 + 185 * direction]);
                 bool checkedContact = false;
-                for (int ms = 5; ms <= 2500; ms += 5)
+                for (int ms = 5; ms <= 4000; ms += 5)
                 {
                     var step = brain.Step(5, world, CompanionMode.Lively, true, false, available);
                     if (step.Phase == PetBehaviorPhase.Walk)
@@ -343,6 +351,11 @@ internal static partial class Program
                     else if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
                     if (ms % interval == 0 || step.Phase == PetBehaviorPhase.Idle)
                     {
+                        double screenX = area.Left + area.Width * .5 + step.Left - 960;
+                        double screenY = area.Top + area.Height * .5 - height * .5;
+                        move.Invoke(pet, [screenX, screenY]);
+                        var actual = pet.PointToScreen(default);
+                        worst = Math.Max(worst, Math.Max(Math.Abs(actual.X - screenX), Math.Abs(actual.Y - screenY)));
                         render.Invoke(pet, [player.CurrentFrameRef]);
                         clips[c].Add(((BitmapSource)sprite.Source).Clone());
                     }
@@ -363,8 +376,11 @@ internal static partial class Program
         }
         finally
         {
+            move.Invoke(pet, [origin.X, origin.Y]);
             brainField.SetValue(pet, saved);
         }
+        Console.WriteLine($"独立透明窗口三种步态，实际屏幕坐标最大误差 {worst:F2}px，缩放 {VisualTreeHelper.GetDpi(pet).DpiScaleX:P0}");
+        Check(worst <= 1.5, "透明窗口应跟随步态移动");
         var sample = new DrawingVisual();
         using (var dc = sample.RenderOpen())
         {
@@ -382,7 +398,7 @@ internal static partial class Program
         png.Frames.Add(BitmapFrame.Create(sheet));
         using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk-ends.png"))) png.Save(file);
         if (Environment.GetCommandLineArgs().Contains("--preview"))
-            ExportPreview(clips, ["向左 · 原速", "向右 · 原速", "150% 缩放 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
+            ExportPreview(clips, ["优雅慢走", "普通步态", "慵懒 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
     }
 
     // 固定镜头单独检查翼角和接触时的弹簧响应，不模拟桌面的飞行路线。
@@ -542,6 +558,26 @@ internal static partial class Program
                     var steps = Enumerable.Range(0, 8).Select(col => Cell(dir == 1 ? 1 : 2, col)).ToArray();
                     BitmapSource Turn(int col, double phase, double t) =>
                         (BitmapSource)turns.Invoke(poses, [front, glance, steps[col], dir, col, phase, t])!;
+                    foreach (var col in new[] { 2, 6 })
+                    {
+                        int peak = 0;
+                        int veil = 0;
+                        var previous = ReadLayer(Turn(col, .5, 0));
+                        for (int sample = 1; sample <= 80; sample++)
+                        {
+                            var current = ReadLayer(Turn(col, .5, sample / 80.0));
+                            int jumps = 0;
+                            for (int p = 0; p < current.Length; p++)
+                                if (Math.Abs((int)(current[p] >> 24) - (int)(previous[p] >> 24)) > 150) jumps++;
+                            peak = Math.Max(peak, jumps);
+                            int overlap = current.Count(p => p >> 24 is >= 44 and <= 211);
+                            veil = Math.Max(veil, overlap);
+                            previous = current;
+                        }
+                        Console.WriteLine($"转身轮廓峰值 {dir}/{col} 为 {peak} 像素，半透明峰值 {veil}");
+                        Check(veil < 5400, "头发、裙摆和双鞋不能整片重影");
+                        Check(peak < 3800, "不能整张切换侧身轮廓");
+                    }
                     for (int i = 0; i <= 10; i++)
                     {
                         var result = Turn(1, .35, i / 10.0);
@@ -567,7 +603,7 @@ internal static partial class Program
                     row++;
                 }
             }
-            Console.WriteLine($"双向转身和迈步 38 张，含快照和端点检查耗时 {drawTime.ElapsedMilliseconds} ms");
+            Console.WriteLine($"双向转身、迈步和连续轮廓采样，含快照和端点检查耗时 {drawTime.ElapsedMilliseconds} ms");
             var walk = new RenderTargetBitmap(1584, 624, 96, 96, PixelFormats.Pbgra32);
             walk.Render(sheet);
             var png = new PngBitmapEncoder();

@@ -66,8 +66,8 @@ public sealed class AutonomousPetBrain
         get
         {
             if (_phase != PetBehaviorPhase.Walk) return null;
-            // 与起步加速共用时长。各关节在渲染时各自缓动，避免中间的侧看姿势被二次加速跳过。
-            double progress = Math.Min(_walkMs / WalkAccelMs, WalkRemaining / TurnBackDistance);
+            // 有侧看姿势的角色多留一小段转身时间，不改变脚下加速和收步距离。
+            double progress = Math.Min(_walkMs / _turnMs, WalkRemaining / TurnBackDistance);
             return progress < 1 ? progress : null;
         }
     }
@@ -80,6 +80,10 @@ public sealed class AutonomousPetBrain
     private IReadOnlySet<PetActionState>? _availableAnimations;
 
     private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
+    private double _turnMs = WalkAccelMs;
+    private double _cruiseSpeed = WalkSpeed;
+    private double? _stopRemaining; // 困倦长途只在一个接触帧稍歇
+    private double _resumeAtMs;
     private PetActionState _sleepStage;
     private double _yawnCooldownMs;
     private const double SeatTransitionMs = 320;
@@ -674,18 +678,29 @@ public sealed class AutonomousPetBrain
         }
         var s = perch.Value;
 
-        // 起步前 200ms 柔和加速（35% 速升到 100% 速），距目标最后 180ms 柔和减速停步，绝不生硬急刹。
         _walkMs += dt * 1000.0;
-        double accel = WalkStartSpeedRatio + (1.0 - WalkStartSpeedRatio) * SmoothStep(Math.Clamp(_walkMs / WalkAccelMs, 0.0, 1.0));
         double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离
-        double decelZone = WalkSpeed * (WalkDecelMs / 1000.0);
-        double decel = remaining >= decelZone ? 1.0 : Math.Max(WalkMinSpeedRatio, remaining / decelZone);
-        double speedFactor = accel * decel;
-        double speed = WalkSpeed * speedFactor;
-        _vx = speed * _walkDir; // 输出真实瞬时水平速度
+        if (_walkMs < _resumeAtMs && remaining > 0)
+        {
+            _vx = _vy = 0;
+            return;
+        }
+        // 再起步时只重启速度曲线，保留朝向和已走过的步态相位。
+        double accel = WalkStartSpeedRatio + (1 - WalkStartSpeedRatio) *
+            SmoothStep(Math.Clamp((_walkMs - _resumeAtMs) / WalkAccelMs, 0, 1));
+        if (_stopRemaining >= remaining) _stopRemaining = null; // 平台移动越过停留处
+        double leg = Math.Max(0, remaining - (_stopRemaining ?? 0));
+        double decel = Math.Clamp(leg / (_cruiseSpeed * WalkDecelMs / 1000), WalkMinSpeedRatio, 1);
+        double speed = _cruiseSpeed * accel * decel;
+        double move = Math.Min(speed * dt, leg) * _walkDir;
+        if (_stopRemaining != null && leg <= speed * dt)
+        {
+            _stopRemaining = null;
+            _resumeAtMs = _walkMs + 320;
+        }
+        _vx = dt > 0 ? move / dt : 0; // 在停留前的最后半步也只按实际位移推进画面
         _vy = 0.0;
 
-        double move = Math.Min(speed * dt, Math.Max(0, remaining)) * _walkDir;
         double newCenter = CenterX + move;
         bool handled = false;
 
@@ -880,7 +895,10 @@ public sealed class AutonomousPetBrain
         if (s.Kind == SurfaceKind.WindowTop)
         {
             // 窗口平移跟随：相对上一帧移动 (dx, dy) 时同步移动桌宠。
-            _left += s.Left - _prevPerchLeft;
+            double dx = s.Left - _prevPerchLeft;
+            _left += dx;
+            if (_phase == PetBehaviorPhase.Walk)
+                _walkTargetX = ClampCenter(_walkTargetX + dx, s);
             _top += s.TopY - _prevPerchTopY;
         }
 
@@ -1017,6 +1035,23 @@ public sealed class AutonomousPetBrain
         _walkDir = targetX >= CenterX ? +1 : -1;
         _facingRight = _walkDir >= 0;
         _walkMs = 0.0; // 重置起步加速计时
+        _resumeAtMs = 0;
+        _stopRemaining = null;
+        _turnMs = _availableAnimations == null ? WalkAccelMs : 300;
+        _cruiseSpeed = _availableAnimations == null ? WalkSpeed : Personality.Mood switch
+        {
+            CompanionMood.Calm => 132,
+            CompanionMood.Sleepy => 104,
+            _ => WalkSpeed
+        };
+        if (_availableAnimations != null && Personality.Mood == CompanionMood.Sleepy)
+        {
+            // 从终点的支撑脚反推整数个半步态周期。过短的路段不安排休息。
+            double distance = Math.Abs(targetX - CenterX);
+            double halfStride = 460 / SpriteTimelinePlayer.StrideTime(1, _height);
+            double stop = TurnBackDistance + Math.Round((distance * .5 - TurnBackDistance) / halfStride) * halfStride;
+            if (stop >= 48 && distance - stop >= 48) _stopRemaining = stop;
+        }
         _phase = PetBehaviorPhase.Walk;
     }
 

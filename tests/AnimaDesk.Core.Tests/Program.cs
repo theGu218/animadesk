@@ -1045,6 +1045,96 @@ public static class Program
     {
         Console.WriteLine("[SpriteTimelinePlayer]");
 
+        Run("三种步态按起步心情锁定，慵懒停留一次且双脚有支撑，掉帧仍到点", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var world = MakeSingleWorld(out var floor, out _);
+            foreach (var mood in new[] { CompanionMood.Content, CompanionMood.Calm, CompanionMood.Sleepy })
+            foreach (double height in new[] { 115, 230, 345 })
+            foreach (int dt in new[] { 16, 33, 100 })
+            {
+                var b = new AutonomousPetBrain(100, 100, height * .9, height, new ScriptedRandom());
+                LandOn(b, floor, world, true, 900);
+                b.Personality.Update(new PetSettings(), mood == CompanionMood.Sleepy ? 1 : 12, 1000);
+                if (mood == CompanionMood.Content) b.Personality.Pat(1000);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++)
+                    b.Step(16, world, CompanionMode.Lively, true, false, set);
+                Near(160, b.WalkRemaining, .01, "初始路程");
+                b.Personality.Pat(2000); // 行走途中改变心情不能让速度突变
+                var p = new SpriteTimelinePlayer(manifest);
+                p.Play(PetActionState.RunLeft);
+                p.AlignLastStep(b.WalkRemaining, height);
+                int stops = 0, elapsed = 0;
+                bool stopped = false;
+                double peak = 0;
+                while (b.Phase == PetBehaviorPhase.Walk && elapsed < 4000)
+                {
+                    double previous = b.Body.CenterX;
+                    var result = b.Step(dt, world, CompanionMode.Lively, true, false, set);
+                    elapsed += dt;
+                    if (b.Phase != PetBehaviorPhase.Walk) break;
+                    if (elapsed is >= 200 and < 300) True(b.TurnProgress is < 1, "转身应包含完整中间姿势");
+                    double speed = -result.VelocityX;
+                    Near(previous - b.Body.CenterX, speed * dt / 1000, .001, "步伐与位移同步");
+                    peak = Math.Max(speed, peak);
+                    p.Advance(SpriteTimelinePlayer.StrideTime(speed * dt / 1000, height));
+                    if (speed == 0)
+                    {
+                        if (!stopped) stops++;
+                        True(b.TurnProgress == null && p.CurrentFrameIndex is 2 or 6, "停顿时收住脚");
+                    }
+                    stopped = speed == 0;
+                }
+                double expected = mood == CompanionMood.Content ? 175 : mood == CompanionMood.Calm ? 132 : 104;
+                Near(expected, peak, .01, "步态速度");
+                Eq(mood == CompanionMood.Sleepy ? 1 : 0, stops, "中途停留次数");
+                Eq(PetBehaviorPhase.Idle, b.Phase, "按时结束");
+                Near(740, b.Body.CenterX, .01, "精确落点");
+            }
+        });
+
+        Run("困倦短窗沿不停步，长窗沿歇脚时窗口平移不改变剩余步数，切换安静立即停", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            foreach (var (width, interrupt) in new[] { (78, false), (500, false), (500, true) })
+            {
+                var world = MakeSingleWorld(out var floor, out var window);
+                WorldSnapshot At(double left) => new(world.WorkAreas,
+                    [floor, new PerchSurface(window.SurfaceId, SurfaceKind.WindowTop, left, left + width, 500)]);
+                var initial = At(400);
+                var b = NewBrain(new ScriptedRandom());
+                LandOn(b, initial.Surfaces[1], initial, true, 408);
+                b.Personality.Update(new PetSettings(), 2, 0);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++)
+                    b.Step(16, initial, CompanionMode.Lively, true, false, set);
+                Eq(PetBehaviorPhase.Walk, b.Phase, "开始向右散步");
+                bool moved = false;
+                int[] intervals = [7, 23, 16, 38, 125];
+                var current = initial;
+                for (int i = 0; i < 300 && b.Phase == PetBehaviorPhase.Walk; i++)
+                {
+                    var s = b.Step(intervals[i % intervals.Length], current, CompanionMode.Lively, true, false, set);
+                    if (moved || s.Phase != PetBehaviorPhase.Walk || s.VelocityX != 0) continue;
+                    True(width > 78, "短路程不安排停留");
+                    double distance = b.WalkRemaining;
+                    current = At(442);
+                    b.Step(16, current, CompanionMode.Lively, true, false, set);
+                    Near(distance, b.WalkRemaining, .001, "停留时目标与窗沿同步");
+                    moved = true;
+                    if (interrupt)
+                    {
+                        b.Step(16, current, CompanionMode.Quiet, true, false, set);
+                        Eq(PetBehaviorPhase.Idle, b.Phase, "中止停留");
+                    }
+                }
+                Eq(width == 500, moved, "停留条件");
+                Eq(PetBehaviorPhase.Idle, b.Phase, "退出散步");
+                if (!interrupt) Near(moved ? 610 : 476, b.Body.CenterX, .001, "到达窗口相对落点");
+            }
+        });
+
         Run("左右散步在不同路程、缩放和掉帧下均从支撑脚收步", () =>
         {
             foreach (var action in new[] { PetActionState.RunLeft, PetActionState.RunRight })

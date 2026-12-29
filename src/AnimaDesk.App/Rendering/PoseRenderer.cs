@@ -19,52 +19,6 @@ internal sealed partial class PoseRenderer(BitmapSource? dressReference)
     private BitmapSource? _source;
     private BitmapSource? _closedEyes;
 
-    // 转身先让视线移向目的地，重心移到支撑脚，再抬另一只脚。收步反向使用。
-    internal BitmapSource Turn(BitmapSource front, BitmapSource glance, BitmapSource step,
-        int direction, int index, double phase, double progress)
-    {
-        if (progress <= 0) return front;
-        if (progress >= 1) return Stride(step, direction, index, phase);
-        bool profile = progress >= .65;
-        bool looking = progress >= .25 && !profile;
-        var pose = profile ? step : looking ? glance : front;
-        if (!SetPose(pose, null)) return pose;
-        // 三张原画上的脸、肩和支撑脚并不在同一条竖线上，先对齐再交接。
-        double lead = Ease(progress, 0, .91);
-        double shift = Ease(progress, .16, 1);
-        double lift = Math.Pow(Math.Sin(Math.PI * progress), 2);
-        double sideOffset = direction > 0 ? 28 : 23;
-        double headDelta = sideOffset * lead - (profile ? sideOffset : looking ? 10 : 0);
-        double stepWeight = Ease(progress, .5, 1);
-        int shoe = SupportShoe(direction, index);
-        for (int y = 0; y <= H; y += Grid)
-        for (int x = 0; x <= W; x += Grid)
-        {
-            double head = Ease(y, 278, 195);
-            double torso = Ease(y, 375, 275);
-            double leg = Ease(y, 318, 382);
-            double hair = Zone(x, y, direction > 0 ? 102 : 273, 222, 41, 70);
-            double tx = headDelta * head + (shift - (profile ? 1 : 0)) * 12 * (torso - head);
-            double lag = 9 * hair * (lead - shift);
-            double dx = direction * (lag - tx) + (x - 192) * .045 * torso * lift;
-            double dy = -7 * torso * lift;
-            if (profile)
-            {
-                // 迈步初段收窄跨距，支撑鞋逐渐接管位移补偿，与正常步态在末端完全重合。
-                dx += (x - 192) * leg * .54 * (1 - stepWeight);
-                dx += FootCorrection(x, y, direction, shoe, phase) * stepWeight;
-            }
-            else
-            {
-                double toe = Zone(x, y, 192 + direction * 17, 388, 24, 37);
-                dx -= direction * toe * 11 * shift;
-                dy += toe * 9 * shift;
-            }
-            _joints[y / Grid, x / Grid] = (dx, dy);
-        }
-        return Paint();
-    }
-
     private static int SupportShoe(int direction, int index)
     {
         ReadOnlySpan<int> shoe = direction > 0 ? [0, 233, 201, 0, 255, 218, 199, 0] : [0, 173, 162, 230, 0, 183, 159, 223];
