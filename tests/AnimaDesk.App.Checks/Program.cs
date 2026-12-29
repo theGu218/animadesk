@@ -114,6 +114,34 @@ internal static class Program
             pet.Hide();
             var tray = Field<object>(pet, "_trayService");
             var trayMenu = Field<Forms.ContextMenuStrip>(tray, "_menu");
+            var handle = new System.Windows.Interop.WindowInteropHelper(pet).Handle;
+            var others = Forms.Screen.AllScreens.Where(s => !s.Primary).ToArray();
+            var recall = trayMenu.Items.OfType<Forms.ToolStripMenuItem>().Single(i => i.Text == "唤回主屏右下角");
+            foreach (var screen in others)
+            {
+                pet.Show();
+                var work = screen.WorkingArea;
+                double x = work.Left + (work.Width - brain.Body.Width) / 2;
+                double y = work.Top + (work.Height - brain.Body.Height) / 2;
+                brain.BeginDrag(x, y);
+                Invoke("MoveIfNeeded", x, y);
+                Flush();
+                Check(Forms.Screen.FromHandle(handle).DeviceName == screen.DeviceName, "实际移动到副屏");
+                double scale = VisualTreeHelper.GetDpi(pet).DpiScaleX;
+                brain.EndDrag(new WorldSnapshot([], []), false);
+                pet.Hide();
+                recall.PerformClick();
+                Flush();
+                Check(pet.IsVisible && Forms.Screen.FromHandle(handle).Primary, "托盘唤回实际主屏");
+                var primary = Forms.Screen.FromHandle(handle).WorkingArea;
+                var position = pet.PointToScreen(default);
+                Check(Math.Abs(position.Y + brain.Body.Height * AutonomousPetBrain.FootRatio - primary.Bottom) < 2 &&
+                      Math.Abs(position.X - brain.Body.Left) < 2, "屏幕、行为坐标和脚底一致");
+                Check(cfg.ClickThroughEnabled && store.Load().ClickThroughEnabled, "穿透开关保持");
+                Console.WriteLine($"独立窗口从副屏 {work.Width}×{work.Height} 缩放 {scale:P0} 唤回主屏 {primary.Width}×{primary.Height} 缩放 {VisualTreeHelper.GetDpi(pet).DpiScaleX:P0}");
+                pet.Hide();
+            }
+            if (others.Length == 0) Console.WriteLine("无副屏，跳过实际跨屏唤回");
             var context = Field<ContextMenu>(pet, "_contextMenu");
             var entry = context.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header.ToString() == "设置中心");
             Check(entry != null && context.Items.OfType<MenuItem>().Count() <= 9, "检查右键精简和设置入口");
