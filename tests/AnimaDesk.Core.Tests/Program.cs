@@ -34,6 +34,7 @@ public static class Program
         RunBrainUpgradeTests();
         RunHeadPatTests(manifest);
         RunPersonalityTests();
+        RunCadenceChecks(manifest);
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -47,6 +48,63 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunCadenceChecks(CharacterManifest manifest)
+    {
+        Run("固定双屏场景模拟半小时，活动档位有明显差异，安静、禁飞和原地站立守界", () =>
+        {
+            var world = new WorldSnapshot(
+                [new ScreenRect(0, 0, 2560, 1400), new ScreenRect(-1920, 150, 0, 1190)],
+                [new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 2560, 1400),
+                 new PerchSurface(-2, SurfaceKind.TaskbarFloor, -1920, 0, 1190),
+                 new PerchSurface(1, SurfaceKind.WindowTop, 250, 1100, 290),
+                 new PerchSurface(2, SurfaceKind.WindowTop, 1250, 2110, 640),
+                 new PerchSurface(3, SurfaceKind.WindowTop, -1320, -340, 580)]);
+            var set = manifest.Animations.Keys.ToHashSet();
+            int Simulate(ActivityFrequency frequency, CompanionMode mode, ParkingMode parking, bool fly)
+            {
+                var settings = new PetSettings { Mode = mode, Frequency = frequency, Parking = parking,
+                    AllowRandomFlight = fly, AllowStandingFlight = fly };
+                var b = new AutonomousPetBrain(600, 1400 - 345 * .965, 366, 345, new Random(20261229));
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                b.RestoreParking(settings, world, set);
+                int actions = 0, walks = 0, flights = 0, elapsed = 0, longest = 0;
+                const int dt = 50;
+                for (int ms = 0; ms < 30 * 60 * 1000; ms += dt)
+                {
+                    player.Advance(dt);
+                    var before = b.Phase;
+                    var step = b.Step(dt, world, mode, true, fly, set);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                    if (before == PetBehaviorPhase.Idle)
+                    {
+                        elapsed += dt;
+                        longest = Math.Max(longest, elapsed);
+                        if (step.Phase != PetBehaviorPhase.Idle)
+                        {
+                            actions++;
+                            if (step.Phase == PetBehaviorPhase.Walk) walks++;
+                            if (step.Phase == PetBehaviorPhase.Fly) flights++;
+                            elapsed = 0;
+                        }
+                    }
+                }
+                Console.WriteLine($"    {frequency} {mode} {parking} 允许飞行={fly} 决策 {actions} 散步 {walks} 飞行 {flights} 最长待机 {longest}ms");
+                if (mode == CompanionMode.Quiet || parking == ParkingMode.StandInPlace) Eq(0, walks, "禁止散步");
+                if (mode == CompanionMode.Quiet || !fly) Eq(0, flights, "禁止飞行");
+                else True(flights > 0, "有合法的自主探索");
+                if (frequency == ActivityFrequency.VeryEnergetic) True(longest <= 6050, "无第二轮空等");
+                return actions;
+            }
+            int regular = Simulate(ActivityFrequency.Moderate, CompanionMode.Lively, ParkingMode.FreeHover, true);
+            int active = Simulate(ActivityFrequency.VeryEnergetic, CompanionMode.Lively, ParkingMode.FreeHover, true);
+            True(active > regular * 2, "非常活泼应明显更常行动");
+            Simulate(ActivityFrequency.VeryEnergetic, CompanionMode.Quiet, ParkingMode.FreeHover, true);
+            Simulate(ActivityFrequency.VeryEnergetic, CompanionMode.Lively, ParkingMode.StandInPlace, false);
+            Simulate(ActivityFrequency.VeryEnergetic, CompanionMode.Lively, ParkingMode.StandInPlace, true);
+        });
     }
 
     private static void RunPersonalityTests()
