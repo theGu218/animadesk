@@ -2520,6 +2520,31 @@ public static class Program
             Near(window.TopY, b.Body.FootY, .01, "落点高度");
         });
 
+        Run("自主飞行优先探索新窗沿，只剩上一站时允许折返，手动目标不受限", () =>
+        {
+            var desktop = MakeSingleWorld(out _, out var a);
+            var b = new PerchSurface(101, SurfaceKind.WindowTop, 1100, 1500, 520);
+            var c = new PerchSurface(102, SurfaceKind.WindowTop, 20, 340, 600);
+            var all = new WorldSnapshot(desktop.WorkAreas, new[] { a, b, c });
+            var pet = NewBrain(new ScriptedRandom());
+            var set = AnimSet(PetActionState.Idle, PetActionState.Fly);
+            pet.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void Explore(WorldSnapshot world, long expected)
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    var result = pet.Step(100, world, CompanionMode.Lively, true, true, set);
+                    if (result.JustLanded) break;
+                }
+                Eq(expected, pet.Body.PerchedSurfaceId, "探索落点");
+            }
+            LandOn(pet, a, all, true, 650);
+            LandOn(pet, b, all, true, 1300);
+            Explore(all, c.SurfaceId);
+            Explore(new WorldSnapshot(desktop.WorkAreas, new[] { b, c }), b.SurfaceId);
+            LandOn(pet, c, all, true, 180);
+        });
+
         Run("空中没有合法落点时继续悬停，恢复落点后再出发", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);

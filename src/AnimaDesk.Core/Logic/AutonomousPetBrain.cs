@@ -45,6 +45,8 @@ public sealed class AutonomousPetBrain
     private double _vx;
     private double _vy;
     private long? _perchedId;
+    private long? _latestSurfaceId;
+    private long? _previousSurfaceId;
     private ParkingMode _parkingMode;
     private bool _parked; // 手动放在空白处，只有开启探索或明确起飞才离开。
     private PetBehaviorPhase _phase = PetBehaviorPhase.Idle;
@@ -909,6 +911,12 @@ public sealed class AutonomousPetBrain
 
     private void TransferPerch(PerchSurface s)
     {
+        // 只记实际到达过的不同平台。起飞、拖走或途中取消都不会提前记住目标。
+        if (_latestSurfaceId != s.SurfaceId)
+        {
+            _previousSurfaceId = _latestSurfaceId;
+            _latestSurfaceId = s.SurfaceId;
+        }
         _perchedId = s.SurfaceId;
         _top = s.TopY - _height * FootRatio;
         _prevPerchLeft = s.Left;
@@ -922,11 +930,8 @@ public sealed class AutonomousPetBrain
         _landImpactVx = _vx;
         _landImpactVy = _vy;
         _justLanded = true;
-        _perchedId = s.SurfaceId;
-        _top = s.TopY - _height * FootRatio;
+        TransferPerch(s);
         _left = ClampCenter(CenterX, s) - _width * 0.5;
-        _prevPerchLeft = s.Left;
-        _prevPerchTopY = s.TopY;
         FoldWingsOrIdle();
     }
 
@@ -988,6 +993,10 @@ public sealed class AutonomousPetBrain
             return false;
         }
 
+        // 有新去处时避免两站来回飞。只有旧落点时依然允许出发。
+        bool Recent(PerchSurface s) => s.SurfaceId == _latestSurfaceId || s.SurfaceId == _previousSurfaceId;
+        if (candidates.Count > 1 && candidates.Exists(s => !Recent(s)))
+            candidates.RemoveAll(Recent);
         var pick = candidates[(int)(_random.NextDouble() * candidates.Count)];
         StartFly(pick, (pick.Left + pick.Right) * 0.5);
         return true;
