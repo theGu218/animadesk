@@ -37,6 +37,145 @@ internal static class Program
         encoder.Save(stream);
     }
 
+    private static void CheckDaily(MainWindow pet, CharacterManifest model, AutonomousPetBrain brain, MenuItem menu)
+    {
+        var player = Field<SpriteTimelinePlayer>(pet, "_player");
+        var render = typeof(MainWindow).GetMethod("RenderFrame", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var sprite = (Image)pet.FindName("SpriteImage");
+        var set = model.Animations.Keys.ToHashSet();
+        var world = new WorldSnapshot([], []);
+        var sheet = new DrawingVisual();
+        bool export = Environment.GetCommandLineArgs().Contains("--preview");
+        var clips = new System.Collections.Generic.List<BitmapSource>[3];
+        var pixels = new uint[384 * 416];
+        using (var dc = sheet.RenderOpen())
+        {
+            int row = 0;
+            foreach (var item in menu.Items.OfType<MenuItem>())
+            {
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(brain.Phase == PetBehaviorPhase.Emote, "日常动作进入表演");
+                int index = 0;
+                clips[row] = new();
+                for (int ms = 0; ms <= 4000; ms += 50)
+                {
+                    player.Advance(50);
+                    var step = brain.Step(50, world, CompanionMode.Quiet, true, false, set);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                    render.Invoke(pet, [player.CurrentFrameRef]);
+                    if (brain.Phase == PetBehaviorPhase.Idle) break;
+                    var source = (BitmapSource)sprite.Source;
+                    source.CopyPixels(pixels, 384 * 4, 0);
+                    Check(pixels[391 * 384 + 174] >= 0xf0000000 && pixels[391 * 384 + 206] >= 0xf0000000, "双脚落地");
+                    for (int y = 0; y < 416; y++)
+                        Check(pixels[y * 384] == 0 && pixels[y * 384 + 383] == 0, "左右边缘保持透明");
+                    for (int x = 0; x < 384; x++)
+                        Check(pixels[x] == 0 && pixels[415 * 384 + x] == 0, "上下边缘保持透明");
+                    for (int y = 315; y < 360; y++)
+                    for (int x = 247; x < 299; x++)
+                        Check(pixels[y * 384 + x] >= 0xc0000000, $"裙摆和尾巴断开 {x},{y}，{item.Header} / {ms}");
+                    if (export || ms % 500 == 0)
+                    {
+                        var snapshot = BitmapSource.Create(384, 416, 96, 96, PixelFormats.Pbgra32, null, pixels, 384 * 4);
+                        snapshot.Freeze();
+                        if (export) clips[row].Add(snapshot);
+                        if (ms % 500 == 0 && index < 6)
+                            dc.DrawImage(snapshot, new Rect(index++ * 192, row * 208, 192, 208));
+                    }
+                }
+                Check(index == 6 && brain.Phase == PetBehaviorPhase.Idle, "完整播放并回到原地");
+                row++;
+            }
+        }
+        var bitmap = new RenderTargetBitmap(1152, 624, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(sheet);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file = File.Create(Path.Combine(AppContext.BaseDirectory, "daily.png"));
+        encoder.Save(file);
+        if (export) ExportDaily(clips);
+        Console.WriteLine("日常小动作点播和收尾通过");
+    }
+
+    private static void ExportDaily(System.Collections.Generic.List<BitmapSource>[] clips)
+    {
+        var gif = new GifBitmapEncoder();
+        string[] names = ["偷偷瞄尾巴", "舒展小翅膀", "困得点点头"];
+        var bg = new SolidColorBrush(Color.FromRgb(247, 247, 255));
+        var ink = new SolidColorBrush(Color.FromRgb(85, 73, 115));
+        var pixels = new uint[720 * 298];
+        var indexed = new byte[pixels.Length];
+        var lookup = new System.Collections.Generic.Dictionary<uint, byte>();
+        BitmapPalette? palette = null;
+        for (int i = 0; i < 82; i++)
+        {
+            var canvas = new DrawingVisual();
+            using (var dc = canvas.RenderOpen())
+            {
+                dc.DrawRectangle(bg, null, new Rect(0, 0, 720, 298));
+                for (int j = 0; j < 3; j++)
+                {
+                    var clip = clips[j];
+                    var label = new FormattedText(names[j], System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                        FlowDirection.LeftToRight, new Typeface("Microsoft YaHei UI"), 15, ink, 1);
+                    dc.DrawImage(clip[Math.Clamp(i - 4, 0, clip.Count - 1)], new Rect(j * 240, 0, 240, 260));
+                    dc.DrawText(label, new Point(j * 240 + (240 - label.Width) / 2, 264));
+                }
+            }
+            var frame = new RenderTargetBitmap(720, 298, 96, 96, PixelFormats.Pbgra32);
+            frame.Render(canvas);
+            // 固定整段调色板，保证静止区域在相邻帧中保持同色。
+            palette ??= new BitmapPalette(frame, 255);
+            frame.CopyPixels(pixels, 720 * 4, 0);
+            for (int p = 0; p < pixels.Length; p++)
+            {
+                uint rgb = pixels[p];
+                if (!lookup.TryGetValue(rgb, out byte selected))
+                {
+                    int best = int.MaxValue;
+                    for (int k = 0; k < palette.Colors.Count; k++)
+                    {
+                        var c = palette.Colors[k];
+                        int r = (byte)(rgb >> 16) - c.R, g = (byte)(rgb >> 8) - c.G, b = (byte)rgb - c.B;
+                        int error = r*r + g*g + b*b;
+                        if (error < best) (best, selected) = (error, (byte)k);
+                    }
+                    lookup[rgb] = selected;
+                }
+                indexed[p] = selected;
+            }
+            gif.Frames.Add(BitmapFrame.Create(BitmapSource.Create(720, 298, 96, 96, PixelFormats.Indexed8, palette, indexed, 720)));
+        }
+        using var memory = new MemoryStream();
+        gif.Save(memory);
+        var bytes = memory.ToArray();
+        int offset = 13 + ((bytes[10] & 128) == 0 ? 0 : 3 * (2 << (bytes[10] & 7)));
+        using var output = File.Create(Path.Combine(AppContext.BaseDirectory, "daily.gif"));
+        output.Write(bytes, 0, offset);
+        output.Write(new byte[] { 33, 255, 11 });
+        output.Write("NETSCAPE2.0"u8);
+        output.Write(new byte[] { 3, 1, 0, 0, 0 });
+        // WPF 编码器会把多帧的延时写成零。只遍历 GIF 块边界，原样保留调色板和压缩数据。
+        while (offset < bytes.Length && bytes[offset] != 0x3b)
+        {
+            if (bytes[offset] == 0x21)
+            {
+                offset += 2;
+                while (bytes[offset] != 0) offset += bytes[offset] + 1;
+                offset++;
+                continue;
+            }
+            Check(bytes[offset] == 0x2c, "预览帧格式");
+            output.Write(new byte[] { 0x21, 0xf9, 4, 0, 5, 0, 0, 0 });
+            int start = offset, flags = bytes[offset + 9];
+            offset += 10 + ((flags & 128) == 0 ? 0 : 3 * (2 << (flags & 7)));
+            offset++;
+            while (bytes[offset] != 0) offset += bytes[offset] + 1;
+            output.Write(bytes, start, ++offset - start);
+        }
+        output.WriteByte(0x3b);
+    }
+
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
     [STAThread]
     private static void Main()
@@ -57,6 +196,18 @@ internal static class Program
             pet.Show();
             Flush();
             var brain = Field<AutonomousPetBrain>(pet, "_brain");
+            var dailyMenu = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
+                .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>()
+                .Single(i => i.Header.ToString() == "日常小动作");
+            Check(dailyMenu.Items.Count == 3, "三种新动作可点播");
+            brain.BeginDrag(400, 400);
+            brain.SetParkingMode(ParkingMode.StandInPlace, new WorldSnapshot([], []), true);
+            brain.EndDrag(new WorldSnapshot([], []), true);
+            var originalMode = cfg.Parking;
+            cfg.Parking = ParkingMode.StandInPlace;
+            CheckDaily(pet, model, brain, dailyMenu);
+            cfg.Parking = originalMode;
+            brain.SetParkingMode(originalMode, new WorldSnapshot([], []), true);
             var player = Field<SpriteTimelinePlayer>(pet, "_player");
             const BindingFlags nonPublic = BindingFlags.NonPublic | BindingFlags.Instance;
             void Invoke(string method, params object[] args) => typeof(MainWindow).GetMethod(method, nonPublic)!.Invoke(pet, args);

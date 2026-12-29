@@ -70,6 +70,10 @@ public partial class MainWindow : Window
     private readonly Dictionary<ActivityFrequency, MenuItem> _frequencies = new();
     private readonly Dictionary<ParkingMode, MenuItem> _parkingModes = new();
     private readonly MenuItem _menuFly = new() { Header = "展翅飞去别处" };
+    private readonly MenuItem _dailyMenu = new() { Header = "日常小动作" };
+    private bool HasDragonRig => _manifest.Id == "gpt-dragon" &&
+        _manifest is { CellWidth: 384, CellHeight: 416, Columns: >= 3 } &&
+        _slicer.AvailableAnimations.Contains(PetActionState.Blink);
     private SettingsWindow? _panel;
     private CompanionBubble? _bubble;
     private bool _saveFailed;
@@ -178,6 +182,7 @@ public partial class MainWindow : Window
         var rect = ReadPhysicalBounds();
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
+        _brain.DailyGesturesEnabled = HasDragonRig;
         _brain.RestoreParking(_settings, _lastWorld, _slicer.AvailableAnimations);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
@@ -444,6 +449,14 @@ public partial class MainWindow : Window
 
     private void RenderFrame(SpriteFrameRef frameRef)
     {
+        if (_brain?.DailyPose is { } pose)
+        {
+            _poses ??= new PoseRenderer();
+            _lastRenderedFrame = null;
+            SpriteImage.Source = _poses.Daily(_slicer.GetFrame(new GridCoord(0, 0)),
+                _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)), pose);
+            return;
+        }
         if (_player.Patting && _manifest.Animations[_player.CurrentState] is { ClosedEyesCell: int cell } anim)
         {
             int columns = anim.Columns ?? _manifest.Columns;
@@ -658,6 +671,24 @@ public partial class MainWindow : Window
         scaleRoot.Items.Add(sLarge);
 
         var actionRoot = new MenuItem { Header = "互动小动作" };
+        if (HasDragonRig)
+        {
+            void AddDaily(string label, DailyGesture kind)
+            {
+                var item = new MenuItem { Header = label };
+                item.Click += (_, _) =>
+                {
+                    if (_brain?.PlayDaily(kind) != true) return;
+                    _player.CancelHeadPat();
+                    ResetIdleEffects();
+                };
+                _dailyMenu.Items.Add(item);
+            }
+            AddDaily("偷偷瞄尾巴", DailyGesture.TailPeek);
+            AddDaily("舒展小翅膀", DailyGesture.WingStretch);
+            AddDaily("困得点点头", DailyGesture.DrowsyNod);
+            actionRoot.Items.Add(_dailyMenu);
+        }
         actionRoot.Items.Add(MakeActionItem("挥手打招呼", PetActionState.Wave));
         actionRoot.Items.Add(MakeActionItem("开心跳一下", PetActionState.Jump));
         actionRoot.Items.Add(MakeActionItem("歪头看你", PetActionState.WaitConfirm));
@@ -823,6 +854,9 @@ public partial class MainWindow : Window
     {
         bool sleeping = _brain?.Phase == PetBehaviorPhase.Sleep;
         _menuSleep.Header = sleeping ? "叫醒她" : "哄她睡觉";
+        _dailyMenu.IsEnabled = _brain?.CanPlayDaily == true;
+        _dailyMenu.ToolTip = _dailyMenu.IsEnabled ? null : "等她站稳后就可以点播。";
+        ToolTipService.SetShowOnDisabled(_dailyMenu, true);
         _menuLively.IsChecked = _settings.Mode == CompanionMode.Lively;
         _menuQuiet.IsChecked = _settings.Mode == CompanionMode.Quiet;
         foreach (var (frequency, item) in _frequencies)

@@ -7,7 +7,7 @@ namespace AnimaDesk.App.Rendering;
 
 // GPT 小姐原画的关节位置与 tools/render_companion_actions.mjs 中的摸头样片共用 384×416 坐标。
 // 只在回应期间更新。缓存原帧、眼皮与采样缓冲，固定鞋底，手部和道具一起跟随肩膀。
-internal sealed class PoseRenderer
+internal sealed partial class PoseRenderer
 {
     private const int W = 384, H = 416, Grid = 8;
     private readonly uint[] _pose = new uint[W * H];
@@ -113,18 +113,18 @@ internal sealed class PoseRenderer
 
     private BitmapSource Paint()
     {
-        Sample();
+        Sample(_texture, 0, W, 0, H, false);
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;
     }
 
-    private void Sample()
+    private void Sample(uint[] source, int left, int right, int top, int bottom, bool behind)
     {
-        for (int y = 0; y < H; y++)
+        for (int y = top; y < bottom; y++)
         {
             int row = y / Grid;
             double v = y % Grid / (double)Grid;
-            for (int x = 0; x < W; x += Grid)
+            for (int x = left; x < right; x += Grid)
             {
                 int col = x / Grid;
                 var a = _joints[row, col];
@@ -138,15 +138,24 @@ internal sealed class PoseRenderer
                 {
                     double px = x + k + dx, py = y + dy;
                     int dst = y * W + x + k;
+                    if (behind && _output[dst] >= 0xff000000) continue;
                     if (px < 0 || py < 0 || px >= W - 1 || py >= H - 1)
                     {
-                        _output[dst] = 0;
+                        if (!behind) _output[dst] = 0;
                         continue;
                     }
                     int src = (int)py * W + (int)px;
                     int fx = (int)((px - (int)px) * 256), fy = (int)((py - (int)py) * 256);
-                    _output[dst] = Blend(Blend(_texture[src], _texture[src + 1], fx),
-                        Blend(_texture[src + W], _texture[src + W + 1], fx), fy);
+                    uint pixel = Blend(Blend(source[src], source[src + 1], fx),
+                        Blend(source[src + W], source[src + W + 1], fx), fy);
+                    if (!behind) _output[dst] = pixel;
+                    else if (pixel != 0)
+                    {
+                        // 同一轮廓切开的相邻边按覆盖率拼合，交叠时保留前景。
+                        uint first = _output[dst];
+                        int free = 255 - (int)(first >> 24), alpha = (int)(pixel >> 24);
+                        _output[dst] = first + (free >= alpha ? pixel : Blend(0, pixel, free * 256 / alpha));
+                    }
                 }
             }
         }
