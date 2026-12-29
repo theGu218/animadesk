@@ -459,7 +459,7 @@ internal static partial class Program
             var dailyMenu = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "日常小动作");
-            Check(dailyMenu.Items.Count >= 8, "八种小动作均可点播");
+            Check(dailyMenu.Items.Count >= 12, "十二种小动作均可点播");
             brain.BeginDrag(400, 400);
             brain.SetParkingMode(ParkingMode.StandInPlace, new WorldSnapshot([], []), true);
             brain.EndDrag(new WorldSnapshot([], []), true);

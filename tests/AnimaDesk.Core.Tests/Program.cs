@@ -118,7 +118,7 @@ public static class Program
                 }
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
-            True(seen.Count >= 8, "应包含新增的五个微动作");
+            True(seen.Count >= 12, "应包含新增的四个全身动作");
             Eq(Enum.GetValues<DailyGesture>().Length, seen.Count, "动作均可被选中");
         });
 

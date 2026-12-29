@@ -38,9 +38,27 @@ internal static partial class Program
     private static void CheckDetails(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
     {
         var source = ReadLayer(front);
+        var dress = Field<uint[]>(poses, "_dress");
+        var sleeve = Field<uint[]>(poses, "_leftSleeve");
+        int stripes = 0;
+        for (int y = 260; y < 306; y++)
+        {
+            int streak = 0;
+            for (int x = 108; x < 164; x++)
+            {
+                int i = y * Width + x;
+                if (sleeve[i] == 0) { streak = 0; continue; }
+                int l = (int)(dress[i - 1] & 255), c = (int)(dress[i] & 255), r = (int)(dress[i + 1] & 255);
+                streak = Math.Abs(l + r - 2 * c) <= 1 ? streak + 1 : 0;
+                if (streak >= 22) { stripes++; break; }
+            }
+        }
+        Check(stripes < 6, $"袖子后方出现 {stripes} 行横向拉丝");
         foreach (var (name, end, peak) in new[] {
             ("SlowBlink", 1.6, .62), ("HeadTilt", 2.35, 1), ("ShyGlance", 2.1, .72),
-            ("TailSway", 2.4, .62), ("WingFlick", 1.45, .33) })
+            ("TailSway", 2.4, .62), ("WingFlick", 1.45, .33),
+            ("WeightShift", 2.95, 1), ("CuffTidy", 3.25, 1.3),
+            ("BodyStretch", 3.65, 1.6), ("EyeRub", 3.25, 1.4) })
         {
             var render = Gesture(poses, front, half, closed, name);
             foreach (var frame in new[] { render(0).Clone(), render(end).Clone(), render(peak, 0).Clone() })
@@ -50,6 +68,12 @@ internal static partial class Program
             Check(changes.Length > 250, $"{name} 应出现可见动作");
             if (name == "WingFlick") Check(changes.All(i => i % Width < 145), "单翼不能误带右翼");
             if (name == "TailSway") Check(changes.All(i => i / Width > 270), "尾巴轻摆时身体静止");
+            if (name == "EyeRub")
+            {
+                int hand = Enumerable.Range(197, 25).Sum(y => Enumerable.Range(140, 31)
+                    .Count(x => pose[y * Width + x] != source[y * Width + x]));
+                Check(hand > 500, "手举到眼下");
+            }
             if (name == "HeadTilt")
             {
                 var follow = ReadLayer(render(1.93));

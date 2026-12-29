@@ -83,6 +83,8 @@ public partial class MainWindow : Window
 
     private SpriteFrameRef? _lastRenderedFrame;
     private PoseRenderer? _poses;
+    private PoseRenderer Poses => _poses ??= new PoseRenderer(HasDragonRig && _slicer.Rows > 8
+        ? _slicer.GetFrame(new GridCoord(8, 0)) : null);
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _pointerDownOnHead;
@@ -468,17 +470,15 @@ public partial class MainWindow : Window
         if (HasDragonRig && _brain?.SeatTransition(_player) is double sit &&
             _slicer.AvailableAnimations.Contains(PetActionState.SitDangle))
         {
-            _poses ??= new PoseRenderer();
             _lastRenderedFrame = null;
-            SpriteImage.Source = _poses.Seat(_slicer.GetFrame(new GridCoord(0, 0)),
+            SpriteImage.Source = Poses.Seat(_slicer.GetFrame(new GridCoord(0, 0)),
                 _slicer.GetFrame(frameRef), sit);
             return;
         }
         if (_brain?.DailyPose is { } pose)
         {
-            _poses ??= new PoseRenderer();
             _lastRenderedFrame = null;
-            SpriteImage.Source = _poses.Daily(_slicer.GetFrame(new GridCoord(0, 0)),
+            SpriteImage.Source = Poses.Daily(_slicer.GetFrame(new GridCoord(0, 0)),
                 _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)), pose);
             return;
         }
@@ -487,8 +487,7 @@ public partial class MainWindow : Window
             int columns = anim.Columns ?? _manifest.Columns;
             var eyes = new SpriteFrameRef(anim.Sheet, cell / columns, cell % columns);
             _lastRenderedFrame = null;
-            _poses ??= new PoseRenderer();
-            SpriteImage.Source = _poses.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
+            SpriteImage.Source = Poses.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
                 _player.CurrentState, _player.PatElapsedMs);
             return;
         }
@@ -496,23 +495,21 @@ public partial class MainWindow : Window
             _player.CurrentState is PetActionState.RunLeft or PetActionState.RunRight)
         {
             int direction = _player.CurrentState == PetActionState.RunRight ? 1 : -1;
-            _poses ??= new PoseRenderer();
             _lastRenderedFrame = null;
             if (HasDragonRig && _brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
                 look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)
-                SpriteImage.Source = _poses.Turn(_slicer.GetFrame(new GridCoord(0, 0)),
+                SpriteImage.Source = Poses.Turn(_slicer.GetFrame(new GridCoord(0, 0)),
                     _slicer.GetFrame(new GridCoord(gaze.Row, gaze.Column)), _slicer.GetFrame(frameRef),
                     direction, _player.CurrentFrameIndex, _player.FrameProgress, turn);
             else
-                SpriteImage.Source = _poses.Stride(_slicer.GetFrame(frameRef), direction,
+                SpriteImage.Source = Poses.Stride(_slicer.GetFrame(frameRef), direction,
                     _player.CurrentFrameIndex, _player.FrameProgress);
             return;
         }
         if (HasDragonRig && _player.CurrentState == PetActionState.Blink)
         {
-            _poses ??= new PoseRenderer();
             _lastRenderedFrame = null;
-            SpriteImage.Source = _poses.Blink(_slicer.GetFrame(new GridCoord(0, 0)),
+            SpriteImage.Source = Poses.Blink(_slicer.GetFrame(new GridCoord(0, 0)),
                 _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)),
                 _player.CurrentFrameIndex, _player.FrameProgress);
             return;
@@ -728,6 +725,10 @@ public partial class MainWindow : Window
             AddDaily("偷偷看你", DailyGesture.ShyGlance);
             AddDaily("轻摆尾尖", DailyGesture.TailSway);
             AddDaily("抖抖一侧翅膀", DailyGesture.WingFlick);
+            AddDaily("换一只脚站", DailyGesture.WeightShift);
+            AddDaily("理理袖口", DailyGesture.CuffTidy);
+            AddDaily("伸个懒腰", DailyGesture.BodyStretch);
+            AddDaily("揉揉眼睛", DailyGesture.EyeRub);
             actionRoot.Items.Add(_dailyMenu);
         }
         actionRoot.Items.Add(MakeActionItem("挥手打招呼", PetActionState.Wave));

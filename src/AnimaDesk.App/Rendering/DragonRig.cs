@@ -58,6 +58,7 @@ internal sealed partial class PoseRenderer
         Cut(LeftWing, _wingLayer);
         Cut(RightWing, _wingLayer);
         _front = FromPixels(pixels);
+        PrepareSleeves(pixels, Cut);
     }
 
     // 父节点固定在躯干上，向翼尖和尾尖逐渐增加转动权重。仅重绘各自的包围盒。
@@ -189,6 +190,29 @@ internal sealed partial class PoseRenderer
                 nod = 5 * Pulse(t - .87, .4, .56, .56);
                 eyes = Pulse(t - .92, .11, .19, .22);
                 break;
+            case DailyGesture.WeightShift:
+                tilt = -.045 * Pulse(t - .17, .52, 1.52, .65);
+                nod = 3.5 * Pulse(t, .25, .28, .38);
+                eyes = Pulse(t - .33, .095, .13, .15);
+                break;
+            case DailyGesture.CuffTidy:
+                nod = 10 * Pulse(t - .16, .51, 2.04, .7);
+                gaze = .6 * Pulse(t, .28, 2.38, .39);
+                tilt = .066 * Pulse(t - .49, .46, 1.62, .63);
+                eyes = Pulse(t - 2.35, .095, .13, .21);
+                break;
+            case DailyGesture.BodyStretch:
+                arms = Pulse(t - .26, .82, 1.77, .94);
+                nod = 6 * Pulse(t, .25, .33, .33) - 8 * arms;
+                eyes = Pulse(t - .17, .29, 2.02, .4);
+                wing = 12 * Pulse(t - .3, .74, 1.62, .94);
+                bend = 7 * Pulse(t - .43, .74, 1.62, .94);
+                break;
+            case DailyGesture.EyeRub:
+                eyes = Pulse(t - .32, .37, 1.98, .33);
+                nod = 8 * Pulse(t - .27, .52, 1.92, .56);
+                tilt = -.063 * Pulse(t - .36, .55, 1.66, .6);
+                break;
             case DailyGesture.WingFlick:
                 static double Flick(double time) => 17 * Pulse(time - .09, .2, .24, .27)
                     + 9 * Pulse(time - .6, .17, .19, .29);
@@ -227,6 +251,7 @@ internal sealed partial class PoseRenderer
         }
 
         var hair = HairMotion.At(pose);
+        var body = BodyMotion.At(pose);
         double angle = tilt * weight, cos = Math.Cos(angle), sin = Math.Sin(angle);
         double down = nod * weight, side = turn * weight;
         double shoulder = (nod * .29 - arms * 3) * weight;
@@ -247,10 +272,14 @@ internal sealed partial class PoseRenderer
             double dy = (224 - sin * u + cos * v - y) * head - shoulder * (1 - head) * chest
                 + 4 * arms * weight * sleeve;
             hair.Apply(x, y, ref dx, ref dy);
+            body.Apply(x, y, ref dx, ref dy);
             _joints[y / Grid, x / Grid] = (dx, dy);
         }
 
-        Expression(eyes * weight, 3 * gaze * weight, (pose.Kind == DailyGesture.TailPeek ? 2 : -.65) * gaze * weight);
+        Array.Copy(_pose, _texture, _pose.Length);
+        Expression(eyes * weight, 3 * gaze * weight,
+            (pose.Kind is DailyGesture.TailPeek or DailyGesture.CuffTidy ? 2 : -.65) * gaze * weight);
+        DressArms(body);
         Sample(_texture, 0, W, 0, H, false);
         DrawAppendages(wing * weight, bend * weight, TailPose.For(pose), pose.Kind == DailyGesture.WingFlick);
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);

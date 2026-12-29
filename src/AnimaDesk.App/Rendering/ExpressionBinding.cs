@@ -27,13 +27,13 @@ internal sealed partial class PoseRenderer
             double movement = (b - a) * Ease(y, 170, lash) * Ease(y, 209, lash);
             double iris = Zone(x, y, center, 192, 16, 12) * (1 - lid);
             double px = x - lookX * iris, py = y - lookY * iris;
-            uint color = Blend(EyePixel(first, px, py - movement * blend),
-                EyePixel(second, px, py + movement * (1 - blend)), (int)(256 * blend));
+            uint color = Blend(SamplePixel(first, px, py - movement * blend),
+                SamplePixel(second, px, py + movement * (1 - blend)), (int)(256 * blend));
             _texture[i] = Blend(_pose[i], color, (int)(256 * mask));
         }
     }
 
-    private static uint EyePixel(uint[] pixels, double x, double y)
+    private static uint SamplePixel(uint[] pixels, double x, double y)
     {
         int i = (int)y * W + (int)x;
         int u = (int)((x - (int)x) * 256), v = (int)((y - (int)y) * 256);

@@ -136,7 +136,7 @@ public sealed class AutonomousPetBrain
         // 先滤去上一次动作，困倦时偏爱慢眨眼和点头。
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
             Personality.Mood == CompanionMood.Sleepy &&
-                kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink ? 4 : 1;
+                kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? 4 : 1;
         int total = 0;
         foreach (var choice in DailyChoices) total += Weight(choice);
         int roll = (int)(_random.NextDouble() * total);
