@@ -681,7 +681,7 @@ public partial class MainWindow : Window
     {
         ResetIdleEffects();
         _brain?.NotifyOneShotStarted(state);
-        if (_brain?.Phase == PetBehaviorPhase.Emote && _player.CurrentState == state)
+        if (_brain?.Phase is PetBehaviorPhase.Emote or PetBehaviorPhase.Activity && _player.CurrentState == state)
             _player.Play(state, restartIfSame: true);
     }
 

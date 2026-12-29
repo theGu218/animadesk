@@ -74,10 +74,12 @@ public sealed class AutonomousPetBrain
     private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
     private PetActionState _sleepStage;
     private double _yawnCooldownMs;
+    private const double SeatTransitionMs = 320;
     private double _seatProgress;
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
-    private double _activityMs;   // Activity（看书/写代码）剩余时长
+    private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
+    private PetActionState? _lastActivity;
     private PetActionState _activityState; // 当前 Activity 动作（ReadBook / Coding）
 
     // 落地单帧脉冲：LandOn 时记录冲击速度，MakeResult 输出 JustLanded 的那一帧消费。
@@ -262,6 +264,11 @@ public sealed class AutonomousPetBrain
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
+        if (state is PetActionState.ReadBook or PetActionState.Coding)
+        {
+            EnterActivity(state);
+            return;
+        }
         if (state == PetActionState.SitDangle)
         {
             EnterSit(7200); // 手动播放三个完整周期。
@@ -277,6 +284,8 @@ public sealed class AutonomousPetBrain
         {
             _sleepStage = _sleepStage == PetActionState.Yawn ? PetActionState.CurlUp : PetActionState.Sleep;
         }
+        else if (_phase == PetBehaviorPhase.Activity && _currentAnim == _activityState)
+            FinishActivity();
         else if (_phase == PetBehaviorPhase.Emote && _currentAnim == _emoteState)
         {
             if (_emoteState == PetActionState.Wake)
@@ -392,14 +401,14 @@ public sealed class AutonomousPetBrain
                     EnterIdle(); // 晃腿结束，回到待机重新决策
                 break;
             case PetBehaviorPhase.Activity:
-                if (_perchedId is null) { EnterFall(0.0, 0.0); break; }
+                if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
                 _activityMs -= dtMs;
                 if (_activityMs <= 0.0)
-                    EnterIdle(); // 看书/写代码结束，回到待机
+                    FinishActivity();
                 break;
         }
 
-        if (_phase == PetBehaviorPhase.Sit || _seatProgress > 0)
+        if (_phase is PetBehaviorPhase.Sit or PetBehaviorPhase.Activity || _seatProgress > 0)
             UpdateSeatOffset(dtMs, world, surfaces);
 
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
@@ -451,6 +460,11 @@ public sealed class AutonomousPetBrain
         }
         if (_parked)
         {
+            // 站立允许原地学习，空中悬停仅在手动点播时拿出道具。
+            if (_parkingMode == ParkingMode.StandInPlace &&
+                TryEnterActivity(_lastMode == CompanionMode.Quiet ? QuietActivityChance : LivelyActivityChance))
+                return;
+
             // 站立仍按陪伴模式和活跃频率做原地动作，不进入散步、跳跃或飞行分支。
             if (_parkingMode == ParkingMode.StandInPlace && _random.NextDouble() < .6)
             {
@@ -520,7 +534,7 @@ public sealed class AutonomousPetBrain
         }
     }
 
-    // 按清单解锁看书/写代码：有图才进入 Activity（10~18 秒安静陪伴，不抢视线），没图直接返回 false 不消耗随机。
+    // 优先匹配陪伴模式，连续两轮不重复。只有一种素材时也允许下一轮留空。
     private bool TryEnterActivity(double chance)
     {
         if (_availableAnimations is null)
@@ -531,10 +545,16 @@ public sealed class AutonomousPetBrain
             return false;
         if (_random.NextDouble() >= chance)
             return false;
-        PetActionState pick = canRead && canCode
-            ? (_random.NextDouble() < 0.5 ? PetActionState.ReadBook : PetActionState.Coding)
-            : (canRead ? PetActionState.ReadBook : PetActionState.Coding);
-        EnterActivity(pick, 10000.0 + _random.NextDouble() * 8000.0);
+        if (_lastActivity == PetActionState.ReadBook) canRead = false;
+        if (_lastActivity == PetActionState.Coding) canCode = false;
+        if (!canRead && !canCode)
+        {
+            _lastActivity = null;
+            return false;
+        }
+        bool preferBook = _lastMode == CompanionMode.Quiet;
+        if (canRead && canCode && _random.NextDouble() >= .75) preferBook = !preferBook;
+        EnterActivity(canRead && (!canCode || preferBook) ? PetActionState.ReadBook : PetActionState.Coding);
         return true;
     }
 
@@ -788,6 +808,7 @@ public sealed class AutonomousPetBrain
     private void EnterEmote(PetActionState state, double durationMs)
     {
         _phase = PetBehaviorPhase.Emote;
+        _lastActivity = null;
         if (state == PetActionState.Yawn)
             _yawnCooldownMs = 90000;
         _emoteState = state;
@@ -799,9 +820,9 @@ public sealed class AutonomousPetBrain
     // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
     private void UpdateSeatOffset(double dtMs, WorldSnapshot world, List<PerchSurface> surfaces)
     {
-        const double transitionMs = 320;
-        bool sitting = _phase == PetBehaviorPhase.Sit && _sitMs > transitionMs;
-        _seatProgress = Math.Clamp(_seatProgress + (sitting ? dtMs : -dtMs) / transitionMs, 0, 1);
+        bool sitting = _phase == PetBehaviorPhase.Activity ||
+            (_phase == PetBehaviorPhase.Sit && _sitMs > SeatTransitionMs);
+        _seatProgress = Math.Clamp(_seatProgress + (sitting ? dtMs : -dtMs) / SeatTransitionMs, 0, 1);
         if (_perchedId is long id && FindById(surfaces, id) is { Kind: SurfaceKind.WindowTop } edge)
         {
             // 坐姿裙面至鞋底约占带透明边距窗口高度的 18%，底边空间不足时缩短下移量。
@@ -825,12 +846,22 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
     }
 
-    // 进入专注陪伴活动（Activity）：安静看书/写代码，不抢视线，持续指定时长后自动回 Idle。
-    private void EnterActivity(PetActionState state, double durationMs)
+    // 窗沿起身时延续收尾的空手坐姿，等鞋子回到平台后再切换站姿。
+    private void FinishActivity()
+    {
+        if (_seatDrop > 0 && _availableAnimations?.Contains(PetActionState.SitDangle) == true)
+            EnterSit(SeatTransitionMs);
+        else
+            EnterIdle();
+    }
+
+    // 播放完整的阅读或编程动作，由播放完成回调收尾。
+    private void EnterActivity(PetActionState state)
     {
         _phase = PetBehaviorPhase.Activity;
         _activityState = state;
-        _activityMs = durationMs;
+        _lastActivity = state;
+        _activityMs = 18000;
         _vx = 0.0;
         _vy = 0.0;
     }

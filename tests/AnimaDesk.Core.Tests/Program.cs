@@ -141,7 +141,7 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(20, manifest.Animations.Count, "动画数量");
+            Eq(22, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq(120, fly.Frames.Count, "V3 完整循环");
             Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
@@ -2045,6 +2045,98 @@ public static class Program
             Eq(PetActionState.Land, Tick().RequestedAnimation, "松手收翅");
             b.NotifyOneShotCompleted();
             Eq(PetActionState.Idle, Tick().RequestedAnimation, "不再自动入睡");
+        });
+
+        Run("阅读和编程按整段时间播放，空中手动点播不掉落，能被拖动打断", () =>
+        {
+            foreach (var act in new[] { PetActionState.ReadBook, PetActionState.Coding })
+            {
+                var world = MakeSingleWorld(out _, out _);
+                var b = NewBrain();
+                b.EndDrag(world, true);
+                var set = manifest.Animations.Keys.ToHashSet();
+                var p = new SpriteTimelinePlayer(manifest);
+                p.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                void Tick()
+                {
+                    p.Advance(20);
+                    var r = b.Step(20, world, CompanionMode.Quiet, true, false, set);
+                    if (r.RequestedAnimation is { } a) p.Play(a, r.RestartAnimation);
+                }
+                Tick();
+                b.NotifyOneShotStarted(act);
+                Tick();
+                Eq(PetBehaviorPhase.Activity, b.Phase, "要进入专注陪伴，不能按六秒小动作截断");
+                Eq(act, p.CurrentState, "点播正确动作");
+                int duration = manifest.Animations[act].Frames.Sum(f => f.DurationMs);
+                True(duration >= 12000 && duration < 18000, "完整时长");
+                for (int i = 20; i < duration; i += 20)
+                {
+                    Tick();
+                    Eq(act, p.CurrentState, "收尾前不中断");
+                    Near(100, b.Body.Top, .01, "空中保持位置");
+                }
+                Tick();
+                Eq(PetActionState.Fly, p.CurrentState, "回到悬停");
+                b.NotifyOneShotStarted(act);
+                Tick();
+                b.BeginDrag(615, 245);
+                Tick();
+                Eq(PetActionState.Fly, p.CurrentState, "收起道具并展翅");
+            }
+        });
+
+        Run("窗沿学习收起道具后先空手收腿再站稳，窗口消失能脱离", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var set = manifest.Animations.Keys.ToHashSet();
+            foreach (var act in new[] { PetActionState.ReadBook, PetActionState.Coding })
+            {
+                var b = NewBrain();
+                LandOn(b, window, world, true, 630);
+                double standing = b.Body.Top;
+                BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Quiet, true, false, set);
+                b.NotifyOneShotStarted(act);
+                for (int i = 0; i < 30; i++) Tick();
+                var seated = Tick();
+                True(seated.Top > standing + 28, "双腿垂在窗沿下方");
+                Near(window.TopY, b.Body.FootY, .01, "坐下保持窗沿锚点");
+                b.NotifyOneShotCompleted();
+                var rising = Tick();
+                Eq(PetActionState.SitDangle, rising.RequestedAnimation, "脚未收回时保持空手坐姿");
+                True(rising.Top > standing && rising.Top <= seated.Top, "起身缓入");
+                for (int i = 0; i < 25; i++) Tick();
+                Eq(PetBehaviorPhase.Idle, b.Phase, "收腿后恢复站立");
+                Near(standing, Tick().Top, .01, "站回原处");
+                b.NotifyOneShotStarted(act);
+                for (int i = 0; i < 30; i++) Tick();
+                var next = b.Step(16, new WorldSnapshot(world.WorkAreas, new[] { floor }),
+                    CompanionMode.Quiet, true, false, set);
+                Eq(PetBehaviorPhase.Fall, next.Phase, "窗口消失，停止学习");
+                True(next.PerchedSurfaceId is null, "不再绑定旧窗口");
+            }
+        });
+
+        Run("原地站立能按陪伴模式选择阅读或编程，连续两次不重复", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var set = AnimSet(PetActionState.Idle, PetActionState.ReadBook, PetActionState.Coding);
+            foreach (var mode in new[] { CompanionMode.Quiet, CompanionMode.Lively })
+            {
+                var b = NewBrain(new ScriptedRandom());
+                b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+                var selected = new List<PetActionState>();
+                for (int i = 0; i < 1500 && selected.Count < 2; i++)
+                {
+                    var r = b.Step(100, world, mode, true, true, set);
+                    if (r.Phase == PetBehaviorPhase.Activity && r.RequestedAnimation is { } act)
+                        selected.Add(act);
+                    Near(100, r.Top, .01, "原地站立不会下坠");
+                }
+                Eq(2, selected.Count, "能自主播放");
+                Eq(mode == CompanionMode.Quiet ? PetActionState.ReadBook : PetActionState.Coding, selected[0], "符合模式偏好");
+                True(selected[0] != selected[1], "避免重复");
+            }
         });
 
         Run("Sleep/SitDangle/ReadBook/Coding 缺失均回退 Idle，未知状态仍回退 Idle", () =>
