@@ -141,7 +141,7 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(15, manifest.Animations.Count, "动画数量");
+            Eq(16, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq(120, fly.Frames.Count, "V3 完整循环");
             Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
@@ -1960,7 +1960,7 @@ public static class Program
 
         Run("Sleep/SitDangle/ReadBook/Coding 缺失均回退 Idle，未知状态仍回退 Idle", () =>
         {
-            var p = new SpriteTimelinePlayer(manifest); // 真实清单未配这些新动作
+            var p = new SpriteTimelinePlayer(MakeMinimalManifest());
             foreach (var state in new[] { PetActionState.Sleep, PetActionState.SitDangle, PetActionState.ReadBook, PetActionState.Coding })
             {
                 p.Play(state, restartIfSame: true);
@@ -2125,6 +2125,67 @@ public static class Program
             }
             True(landed, "关闭停靠开关后睡着的桌宠应安全落到地面");
             Eq(PetBehaviorPhase.Idle, b.Phase, "落地后自动醒来回 Idle");
+        });
+
+        Run("手动晃腿坐到窗沿，保持脚底锚点，起身和拖动没有坐姿偏移", () =>
+        {
+            var world = MakeSingleWorld(out _, out var window);
+            var b = NewBrain();
+            LandOn(b, window, world, true, 630);
+            var set = AnimSet(PetActionState.SitDangle, PetActionState.Idle);
+            BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Quiet, true, false, set);
+            double standing = b.Body.Top;
+            b.NotifyOneShotStarted(PetActionState.SitDangle);
+            var first = Tick();
+            Eq(PetBehaviorPhase.Sit, first.Phase, "菜单也进入坐姿");
+            True(first.Top >= standing && first.Top < standing + 2, "坐下缓入");
+            for (int i = 0; i < 30; i++) Tick();
+            var seated = Tick();
+            True(seated.Top > standing + 28, "鞋子垂到窗沿下方");
+            Near(window.TopY, b.Body.FootY, .01, "保持原平台锚点");
+            for (int i = 0; i < 450; i++) Tick();
+            Eq(PetBehaviorPhase.Idle, b.Phase, "结束晃腿");
+            Near(standing, Tick().Top, .01, "回到原位");
+            b.NotifyOneShotStarted(PetActionState.SitDangle);
+            for (int i = 0; i < 30; i++) Tick();
+            b.BeginDrag(608, 150);
+            Near(150, Tick().Top, .01, "拖拽无跳动");
+        });
+
+        Run("地面和空白处晃腿不会掉出屏幕或误触发下落", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            foreach (bool parked in new[] { true, false })
+            {
+                var b = NewBrain();
+                if (parked) b.EndDrag(world, true);
+                else LandOn(b, floor, world, true, 300);
+                double top = b.Body.Top;
+                b.NotifyOneShotStarted(PetActionState.SitDangle);
+                for (int i = 0; i < 60; i++)
+                {
+                    var step = b.Step(16, world, CompanionMode.Lively, true);
+                    Eq(PetBehaviorPhase.Sit, step.Phase, "安稳坐下");
+                    Near(top, step.Top, .01, "不向下偏移");
+                }
+            }
+        });
+
+        Run("坐着时起飞和窗口消失都会从当前可见位置出发", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            foreach (bool fly in new[] { true, false })
+            {
+                var b = NewBrain();
+                LandOn(b, window, world, true, 600);
+                b.NotifyOneShotStarted(PetActionState.SitDangle);
+                for (int i = 0; i < 30; i++) b.Step(16, world, CompanionMode.Lively, true);
+                var seated = b.Step(16, world, CompanionMode.Lively, true);
+                if (fly) b.ForceFlyTo(floor, 900);
+                var next = b.Step(16, world, CompanionMode.Lively, false);
+                Eq(fly ? PetBehaviorPhase.Fly : PetBehaviorPhase.Fall, next.Phase, "离开坐姿");
+                Near(seated.Top, next.Top, 2, "第一帧不跳回站立高度");
+            }
         });
 
         Run("停靠窗沿自动解锁 SitDangle：高概率进入 Sit 晃腿 8~16 秒后回 Idle", () =>

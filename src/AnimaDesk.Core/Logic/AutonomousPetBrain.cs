@@ -68,6 +68,8 @@ public sealed class AutonomousPetBrain
     private IReadOnlySet<PetActionState>? _availableAnimations;
 
     private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
+    private double _seatProgress;
+    private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     private double _activityMs;   // Activity（看书/写代码）剩余时长
     private PetActionState _activityState; // 当前 Activity 动作（ReadBook / Coding）
@@ -157,6 +159,7 @@ public sealed class AutonomousPetBrain
     {
         _parked = false;
         _justLanded = false;
+        _seatDrop = _seatProgress = 0;
         _phase = PetBehaviorPhase.Dragged;
         _perchedId = null;
         _vx = 0.0;
@@ -241,6 +244,11 @@ public sealed class AutonomousPetBrain
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
+        if (state == PetActionState.SitDangle)
+        {
+            EnterSit(7200); // 手动播放三个完整周期。
+            return;
+        }
         EnterEmote(state, 6000.0); // 安全超时：外部若忘记通知完成也不会永远卡住
     }
 
@@ -340,7 +348,7 @@ public sealed class AutonomousPetBrain
                     EnterFall(0.0, 0.0); // 悬空入睡兜底：轻柔下坠，落地自动醒来
                 break; // 安静深呼吸，绝不自主动作
             case PetBehaviorPhase.Sit:
-                if (_perchedId is null) { EnterFall(0.0, 0.0); break; }
+                if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
                 _sitMs -= dtMs;
                 if (_sitMs <= 0.0)
                     EnterIdle(); // 晃腿结束，回到待机重新决策
@@ -352,6 +360,9 @@ public sealed class AutonomousPetBrain
                     EnterIdle(); // 看书/写代码结束，回到待机
                 break;
         }
+
+        if (_phase == PetBehaviorPhase.Sit || _seatProgress > 0)
+            UpdateSeatOffset(dtMs, world, surfaces);
 
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
         PetActionState? desired = _phase switch
@@ -695,8 +706,15 @@ public sealed class AutonomousPetBrain
         _decisionMs = RollIdleInterval();
     }
 
+    private void LeaveSeat()
+    {
+        _top += _seatDrop;
+        _seatDrop = _seatProgress = 0;
+    }
+
     private void EnterFall(double vx, double vy)
     {
+        LeaveSeat();
         _phase = PetBehaviorPhase.Fall;
         _perchedId = null;
         _fallMs = 0.0;
@@ -711,6 +729,26 @@ public sealed class AutonomousPetBrain
         _emoteMs = durationMs;
         _vx = 0.0;
         _vy = 0.0;
+    }
+
+    // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
+    private void UpdateSeatOffset(double dtMs, WorldSnapshot world, List<PerchSurface> surfaces)
+    {
+        const double transitionMs = 320;
+        bool sitting = _phase == PetBehaviorPhase.Sit && _sitMs > transitionMs;
+        _seatProgress = Math.Clamp(_seatProgress + (sitting ? dtMs : -dtMs) / transitionMs, 0, 1);
+        if (_perchedId is long id && FindById(surfaces, id) is { Kind: SurfaceKind.WindowTop } edge)
+        {
+            // 坐姿裙面至鞋底约占带透明边距窗口高度的 18%，底边空间不足时缩短下移量。
+            foreach (var area in world.WorkAreas)
+            {
+                if (!area.ContainsPoint(CenterX, edge.TopY)) continue;
+                double room = Math.Max(0, area.Bottom - _height - _top);
+                _seatDrop = Math.Min(room, _height * .18 * SmoothStep(_seatProgress));
+                return;
+            }
+        }
+        _seatDrop = 0;
     }
 
     // 进入窗沿晃腿（Sit）：播放 SitDangle，持续指定时长后自动回 Idle。
@@ -743,6 +781,7 @@ public sealed class AutonomousPetBrain
 
     private void StartFly(PerchSurface target, double targetX)
     {
+        LeaveSeat();
         _parked = false;
         targetX = ClampCenter(targetX, target);
         _flyTarget = target;
@@ -1045,6 +1084,6 @@ public sealed class AutonomousPetBrain
             vy = _landImpactVy;
             _justLanded = false;
         }
-        return new BehaviorStepResult(_left, _top, _phase, request, restart, allow, allow, _perchedId, vx, vy, landed);
+        return new BehaviorStepResult(_left, _top + _seatDrop, _phase, request, restart, allow, allow, _perchedId, vx, vy, landed);
     }
 }

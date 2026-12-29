@@ -318,9 +318,9 @@ public partial class MainWindow : Window
             _gazeTracker.Reset();
         }
 
-        // 飞行时只叠加眼部，振翅时间轴不重置，离开飞行状态立即撤掉覆盖层。
+        // 振翅、收翅和坐姿共用原画五官，眨眼不打断肢体动作。
         bool flying = _player.CurrentState == PetActionState.Fly;
-        if ((flying || _player.CurrentState == PetActionState.Land) &&
+        if ((flying || _player.CurrentState is PetActionState.Land or PetActionState.SitDangle) &&
             _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
         {
             if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);
@@ -900,7 +900,8 @@ public partial class MainWindow : Window
             var position = PointToScreen(new WpfPoint());
             double scale = Win32WindowHelper.SystemScale;
             _settings.LastLeft = position.X / scale;
-            _settings.LastTop = position.Y / scale;
+            // 坐下时窗口临时下移，仍保存站立时的落脚位置。
+            _settings.LastTop = (_brain?.Body.PerchedSurfaceId is not null ? _brain.Body.Top : position.Y) / scale;
         }
         SaveSettingsSafe();
     }
