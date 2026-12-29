@@ -282,6 +282,89 @@ internal static class Program
         }
     }
 
+    // 在相同路程上实际推进大脑、时间轴和窗口渲染。镜头跟随角色，保留两侧收步的真实相位。
+    private static void CheckWalkPlayback(MainWindow pet, CharacterManifest model)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var startWalk = typeof(AutonomousPetBrain).GetMethod("StartWalk", flags)!;
+        var brainField = typeof(MainWindow).GetField("_brain", flags)!;
+        var saved = brainField.GetValue(pet);
+        var player = Field<SpriteTimelinePlayer>(pet, "_player");
+        var render = typeof(MainWindow).GetMethod("RenderFrame", flags)!;
+        var update = typeof(MainWindow).GetMethod("UpdateSteps", flags)!;
+        var sprite = (Image)pet.FindName("SpriteImage");
+        var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1040);
+        var world = new WorldSnapshot([new ScreenRect(0, 0, 1920, 1040)], [floor]);
+        var available = model.Animations.Keys.ToHashSet();
+        var clips = new System.Collections.Generic.List<BitmapSource>[3];
+        try
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                double height = c == 2 ? 345 : 230;
+                int direction = c == 0 ? -1 : 1;
+                int interval = c == 2 ? 25 : 50;
+                var brain = new AutonomousPetBrain(800, 500, height * 384 / 416, height, new Random(115));
+                brainField.SetValue(pet, brain);
+                brain.ForceFlyTo(floor, 960);
+                for (int i = 0; i < 500 && brain.Phase != PetBehaviorPhase.Idle; i++)
+                    brain.Step(16, world, CompanionMode.Quiet, true);
+                Check(brain.Body.PerchedSurfaceId == floor.SurfaceId, "散步前站稳");
+                player.Play(PetActionState.Idle, true);
+                render.Invoke(pet, [player.CurrentFrameRef]);
+                clips[c] = new() { ((BitmapSource)sprite.Source).Clone() };
+                startWalk.Invoke(brain, [960.0 + 185 * direction]);
+                bool checkedContact = false;
+                for (int ms = 5; ms <= 2500; ms += 5)
+                {
+                    var step = brain.Step(5, world, CompanionMode.Lively, true, false, available);
+                    if (step.Phase == PetBehaviorPhase.Walk)
+                    {
+                        update.Invoke(pet, [step, 5.0]);
+                        double remaining = Math.Abs(960 + 185 * direction - step.Left - brain.Body.Width / 2);
+                        if (remaining is >= 3.25 and <= 6)
+                        {
+                            checkedContact = true;
+                            Check(player.CurrentFrameIndex is 1 or 2 or 5 or 6,
+                                $"收步时需要站稳，当前为 {player.CurrentFrameIndex}，剩余 {remaining:F1} 像素");
+                        }
+                    }
+                    else if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                    if (ms % interval == 0 || step.Phase == PetBehaviorPhase.Idle)
+                    {
+                        render.Invoke(pet, [player.CurrentFrameRef]);
+                        clips[c].Add(((BitmapSource)sprite.Source).Clone());
+                    }
+                    if (step.Phase == PetBehaviorPhase.Idle) break;
+                }
+                Check(checkedContact && brain.Phase == PetBehaviorPhase.Idle && player.CurrentState == PetActionState.Idle &&
+                    clips[c].Count > 20, "散步应在原画站姿自然结束");
+            }
+        }
+        finally
+        {
+            brainField.SetValue(pet, saved);
+        }
+        var sample = new DrawingVisual();
+        using (var dc = sample.RenderOpen())
+        {
+            for (int row = 0; row < 3; row++)
+            for (int i = 0; i < 12; i++)
+            {
+                var clip = clips[row];
+                int index = i < 6 ? i : clip.Count - 12 + i;
+                dc.DrawImage(clip[index], new Rect(i * 144, row * 156, 144, 156));
+            }
+        }
+        var sheet = new RenderTargetBitmap(1728, 468, 96, 96, PixelFormats.Pbgra32);
+        sheet.Render(sample);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(sheet));
+        using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk-ends.png"))) png.Save(file);
+        if (Environment.GetCommandLineArgs().Contains("--preview"))
+            ExportPreview(clips, ["向左 · 原速", "向右 · 原速", "150% 缩放 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
+    }
+
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
     [STAThread]
     private static void Main()
@@ -343,32 +426,59 @@ internal static class Program
             CheckSeat(pet, model, poses);
             var sheet = new DrawingVisual();
             var drawTime = System.Diagnostics.Stopwatch.StartNew();
+            Invoke("RenderFrame", new SpriteFrameRef(null, 0, 0));
+            var front = (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
+            var firstPose = new uint[384 * 416];
+            var startTurn = new uint[firstPose.Length];
+            new FormatConvertedBitmap(front, PixelFormats.Pbgra32, null, 0).CopyPixels(firstPose, 384 * 4, 0);
+            var turns = poses.GetType().GetMethod("Turn", nonPublic)!;
+            var strides = poses.GetType().GetMethod("Stride", nonPublic)!;
+            BitmapSource Cell(int row, int column)
+            {
+                Invoke("RenderFrame", new SpriteFrameRef(null, row, column));
+                return (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
+            }
             using (var dc = sheet.RenderOpen())
             {
                 int row = 0;
                 foreach (int dir in new[] { 1, -1 })
                 {
-                    for (int i = 0; i < 10; i++)
+                    var glance = Cell(dir == 1 ? 9 : 10, 4);
+                    var steps = Enumerable.Range(0, 8).Select(col => Cell(dir == 1 ? 1 : 2, col)).ToArray();
+                    BitmapSource Turn(int col, double phase, double t) =>
+                        (BitmapSource)turns.Invoke(poses, [front, glance, steps[col], dir, col, phase, t])!;
+                    for (int i = 0; i <= 10; i++)
                     {
-                        bool turn = i < 2;
-                        int col = turn ? 4 : i - 2;
-                        var frame = new SpriteFrameRef(null, turn ? (dir == 1 ? 9 : 10) : (dir == 1 ? 1 : 2), col);
-                        Invoke("RenderFrame", frame);
-                        var source = ((Image)pet.FindName("SpriteImage")).Source;
-                        var result = (BitmapSource)poses.GetType().GetMethod(turn ? "Turn" : "Stride", nonPublic)!
-                            .Invoke(poses, turn ? [source, dir, i * .95] : [source, dir, col, .15])!;
+                        var result = Turn(1, .35, i / 10.0);
                         Check(result.PixelWidth == 384 && result.PixelHeight == 416, "走姿保持原画分辨率");
+                        if (i == 0)
+                        {
+                            new FormatConvertedBitmap(result, PixelFormats.Pbgra32, null, 0).CopyPixels(startTurn, 384 * 4, 0);
+                            Check(startTurn.SequenceEqual(firstPose), "转身零进度应与站姿完全一致，不能直接切成侧脸");
+                        }
                         dc.DrawImage(result.Clone(), new Rect(i * 144, row * 156, 144, 156));
+                    }
+                    for (int col = 0; col < 8; col++)
+                    {
+                        var result = (BitmapSource)strides.Invoke(poses, [steps[col], dir, col, .35])!;
+                        var saved = result.Clone();
+                        var end = Turn(col, .35, 1);
+                        new FormatConvertedBitmap(saved, PixelFormats.Pbgra32, null, 0).CopyPixels(startTurn, 384 * 4, 0);
+                        var endPixels = new uint[firstPose.Length];
+                        new FormatConvertedBitmap(end, PixelFormats.Pbgra32, null, 0).CopyPixels(endPixels, 384 * 4, 0);
+                        Check(startTurn.SequenceEqual(endPixels), $"转身末端与步态不一致 {dir}/{col}");
+                        dc.DrawImage(saved, new Rect(col * 144, (row + 2) * 156, 144, 156));
                     }
                     row++;
                 }
             }
-            Console.WriteLine($"两侧转身和迈步共 20 张，含快照耗时 {drawTime.ElapsedMilliseconds} ms");
-            var walk = new RenderTargetBitmap(1440, 312, 96, 96, PixelFormats.Pbgra32);
+            Console.WriteLine($"双向转身和迈步 38 张，含快照和端点检查耗时 {drawTime.ElapsedMilliseconds} ms");
+            var walk = new RenderTargetBitmap(1584, 624, 96, 96, PixelFormats.Pbgra32);
             walk.Render(sheet);
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(walk));
             using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk.png"))) png.Save(file);
+            CheckWalkPlayback(pet, model);
             pet.Hide();
             var tray = Field<object>(pet, "_trayService");
             var trayMenu = Field<Forms.ContextMenuStrip>(tray, "_menu");

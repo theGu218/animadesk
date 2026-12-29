@@ -999,6 +999,28 @@ public static class Program
     {
         Console.WriteLine("[SpriteTimelinePlayer]");
 
+        Run("左右散步在不同路程、缩放和掉帧下均从支撑脚收步", () =>
+        {
+            foreach (var action in new[] { PetActionState.RunLeft, PetActionState.RunRight })
+            foreach (double height in new[] { 115, 230, 345, 460, 690 })
+            foreach (double distance in new[] { 40, 55.75, 128, 185, 300.25, 889 })
+            foreach (double dt in new[] { 16, 33, 100 })
+            {
+                var p = new SpriteTimelinePlayer(manifest);
+                p.Play(action);
+                p.AlignLastStep(distance, height);
+                double left = distance - AutonomousPetBrain.TurnBackDistance;
+                while (left > 0)
+                {
+                    double moved = Math.Min(left, 175 * dt / 1000);
+                    p.Advance(SpriteTimelinePlayer.StrideTime(moved, height));
+                    left -= moved;
+                }
+                True(p.CurrentFrameIndex is 2 or 6, $"{action} 高 {height} 路程 {distance} 未站稳");
+                Near(.5, p.FrameProgress, .001, "接地帧中段开始回正");
+            }
+        });
+
         Run("初始状态为 Idle 第 0 帧", () =>
         {
             var p = new SpriteTimelinePlayer(manifest);
@@ -3307,13 +3329,16 @@ public static class Program
             for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick();
             True(b.TurnProgress is <= .01, "起步先看向目标");
             bool running = false, braking = false;
+            int glanceMs = 0;
             for (int i = 0; i < 300 && b.Phase == PetBehaviorPhase.Walk; i++)
             {
                 Tick();
                 if (b.TurnProgress == null && b.Phase == PetBehaviorPhase.Walk) running = true;
+                if (!running && b.TurnProgress is >= .25 and < .65) glanceMs += 16;
                 if (running && b.TurnProgress is < .7) braking = true;
             }
             True(running && braking && b.Phase == PetBehaviorPhase.Idle, "侧身移动后转正");
+            True(glanceMs >= 64, $"视线先行的中间姿势只持续 {glanceMs} ms");
             True(b.TurnProgress == null, "结束没有残留");
             for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick();
             True(b.TurnProgress.HasValue, "第二次转身");

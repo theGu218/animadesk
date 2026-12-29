@@ -58,15 +58,17 @@ public sealed class AutonomousPetBrain
     private double _decisionMs;   // Idle 自主决策倒计时
     private double _fallMs;       // Fall 阶段已下落时长
     private double _walkTargetX;  // 散步目标中心 X
+    internal const double TurnBackDistance = 5;  // 余下这段距离时收拢双脚，开始回正。
+    internal double WalkRemaining => _phase == PetBehaviorPhase.Walk ? Math.Abs(_walkTargetX - CenterX) : 0;
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
     internal double? TurnProgress
     {
         get
         {
             if (_phase != PetBehaviorPhase.Walk) return null;
-            double remaining = Math.Abs(_walkTargetX - CenterX);
-            double progress = Math.Min(_walkMs / 145, remaining / 5);
-            return progress < 1 ? SmoothStep(progress) : null;
+            // 与起步加速共用时长。各关节在渲染时各自缓动，避免中间的侧看姿势被二次加速跳过。
+            double progress = Math.Min(_walkMs / WalkAccelMs, WalkRemaining / TurnBackDistance);
+            return progress < 1 ? progress : null;
         }
     }
     private int _walkDir;         // 散步方向（+1 右 / -1 左）

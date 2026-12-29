@@ -17,6 +17,26 @@ public sealed class SpriteTimelinePlayer
     internal static double StrideTime(double distance, double height)
         => height > 0 ? 920 * distance * 230 / (128 * height) : 0;
 
+    // 起步时只选一次步态起点，使回正前落在双腿靠拢的支撑帧。行进中仍严格按路程走帧。
+    internal void AlignLastStep(double distance, double height)
+    {
+        if (_manifest.Id != "gpt-dragon" || CurrentState is not (PetActionState.RunLeft or PetActionState.RunRight)
+            || height <= 0 || distance <= AutonomousPetBrain.TurnBackDistance) return;
+        var frames = _manifest.Animations[CurrentState].Frames;
+        if (frames.Count != 8) return;
+        double cycle = 0, near = 0, far = 0;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            if (i == 2) near = cycle + frames[i].DurationMs * .5;
+            if (i == 6) far = cycle + frames[i].DurationMs * .5;
+            cycle += frames[i].DurationMs;
+        }
+        if (cycle <= 0) return;
+        double arrival = StrideTime(distance - AutonomousPetBrain.TurnBackDistance, height) % cycle;
+        double offset = Math.Min((near - arrival + cycle) % cycle, (far - arrival + cycle) % cycle);
+        Advance(offset);
+    }
+
     internal bool OnLastFrame => _frameIndex == _manifest.Animations[CurrentState].Frames.Count - 1;
     internal double FrameProgress => _elapsedInFrame / _manifest.Animations[CurrentState].Frames[_frameIndex].DurationMs;
     internal const double PatDurationMs = 1950;

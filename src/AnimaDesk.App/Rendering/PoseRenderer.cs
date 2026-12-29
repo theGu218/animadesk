@@ -20,37 +20,69 @@ internal sealed partial class PoseRenderer
     private BitmapSource? _closedEyes;
 
     // 转身先让视线移向目的地，重心移到支撑脚，再抬另一只脚。收步反向使用。
-    internal BitmapSource Turn(BitmapSource pose, int direction, double progress)
+    internal BitmapSource Turn(BitmapSource front, BitmapSource glance, BitmapSource step,
+        int direction, int index, double phase, double progress)
     {
+        if (progress <= 0) return front;
+        if (progress >= 1) return Stride(step, direction, index, phase);
+        bool profile = progress >= .65;
+        bool looking = progress >= .25 && !profile;
+        var pose = profile ? step : looking ? glance : front;
         if (!SetPose(pose, null)) return pose;
-        double lead = Ease(progress, 0, .84);
-        double shift = Ease(progress, .18, 1);
+        // 三张原画上的脸、肩和支撑脚并不在同一条竖线上，先对齐再交接。
+        double lead = Ease(progress, 0, .91);
+        double shift = Ease(progress, .16, 1);
+        double lift = Math.Pow(Math.Sin(Math.PI * progress), 2);
+        double sideOffset = direction > 0 ? 28 : 23;
+        double headDelta = sideOffset * lead - (profile ? sideOffset : looking ? 10 : 0);
+        double stepWeight = Ease(progress, .5, 1);
+        int shoe = SupportShoe(direction, index);
         for (int y = 0; y <= H; y += Grid)
         for (int x = 0; x <= W; x += Grid)
         {
-            double head = Ease(y, 253, 202);
-            double torso = Ease(y, 371, 266);
-            double foot = Zone(x, y, 192 + direction * 17, 388, 21, 36);
+            double head = Ease(y, 278, 195);
+            double torso = Ease(y, 375, 275);
+            double leg = Ease(y, 318, 382);
             double hair = Zone(x, y, direction > 0 ? 102 : 273, 222, 41, 70);
-            double tx = direction * (lead * head * 10 + shift * torso * 7 + shift * foot * 8);
-            double squeeze = (x - 192) * (.05 * head * lead + .08 * torso * shift);
-            _joints[y / Grid, x / Grid] = (squeeze - tx + direction * hair * 5 * (lead - shift),
-                -torso * 6 * shift + foot * 6 * shift);
+            double tx = headDelta * head + (shift - (profile ? 1 : 0)) * 12 * (torso - head);
+            double lag = 9 * hair * (lead - shift);
+            double dx = direction * (lag - tx) + (x - 192) * .045 * torso * lift;
+            double dy = -7 * torso * lift;
+            if (profile)
+            {
+                // 迈步初段收窄跨距，支撑鞋逐渐接管位移补偿，与正常步态在末端完全重合。
+                dx += (x - 192) * leg * .54 * (1 - stepWeight);
+                dx += FootCorrection(x, y, direction, shoe, phase) * stepWeight;
+            }
+            else
+            {
+                double toe = Zone(x, y, 192 + direction * 17, 388, 24, 37);
+                dx -= direction * toe * 11 * shift;
+                dy += toe * 9 * shift;
+            }
+            _joints[y / Grid, x / Grid] = (dx, dy);
         }
         return Paint();
     }
 
+    private static int SupportShoe(int direction, int index)
+    {
+        ReadOnlySpan<int> shoe = direction > 0 ? [0, 233, 201, 0, 255, 218, 199, 0] : [0, 173, 162, 230, 0, 183, 159, 223];
+        return (uint)index < shoe.Length ? shoe[index] : 0;
+    }
+
+    private static double FootCorrection(int x, int y, int direction, int shoe, double progress) =>
+        shoe == 0 ? 0 : direction * (progress - .5) * 28 * Ease(y, 335, 380) * Ease(Math.Abs(x - shoe), 59, 22);
+
     // 只移动接触地面的鞋和小腿，帧间让支撑点逆向补偿窗口位移。腾空帧沿用原画。
     internal BitmapSource Stride(BitmapSource pose, int direction, int index, double progress)
     {
-        ReadOnlySpan<int> shoe = direction > 0 ? [0, 233, 201, 0, 255, 218, 199, 0] : [0, 173, 162, 230, 0, 183, 159, 223];
-        if ((uint)index >= shoe.Length || shoe[index] == 0 || !SetPose(pose, null)) return pose;
-        double correction = direction * (progress - .5) * 28;
+        int shoe = SupportShoe(direction, index);
+        if (shoe == 0 || !SetPose(pose, null)) return pose;
         for (int y = 0; y <= H; y += Grid)
         for (int x = 0; x <= W; x += Grid)
         {
-            double contact = Ease(y, 335, 380) * Ease(Math.Abs(x - shoe[index]), 59, 22);
-            _joints[y / Grid, x / Grid] = (contact * correction, 0);
+            _joints[y / Grid, x / Grid] = (FootCorrection(x, y, direction, shoe, progress), 0);
         }
         return Paint();
     }
