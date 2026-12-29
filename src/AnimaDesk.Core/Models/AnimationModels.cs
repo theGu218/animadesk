@@ -30,7 +30,9 @@ public enum PetActionState
     /// <summary>飞行时覆盖眼部的透明眨眼层，独立于双翼循环。</summary>
     FlyBlink,
     /// <summary>从当前翼角收翅落地。</summary>
-    Land
+    Land,
+    /// <summary>困倦地闭眼、打哈欠、伸展龙翼。</summary>
+    Yawn
 }
 
 /// <summary>

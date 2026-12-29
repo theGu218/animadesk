@@ -141,11 +141,15 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(16, manifest.Animations.Count, "动画数量");
+            Eq(17, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq(120, fly.Frames.Count, "V3 完整循环");
             Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
             True(fly.Loop && !manifest.Animations[PetActionState.FlyBlink].Loop, "振翅循环，眨眼独立");
+            var yawn = manifest.Animations[PetActionState.Yawn];
+            True(!yawn.Loop && yawn.Frames.Sum(f => f.DurationMs) == 2500, "打哈欠只播 2.5 秒");
+            var sit = manifest.Animations[PetActionState.SitDangle];
+            True(sit.Loop && sit.Frames.Sum(f => f.DurationMs) == 2400, "晃腿每圈 2.4 秒");
             Eq(13, manifest.LookDirections.Count, "注视方向数量");
             True(manifest.Animations[PetActionState.Idle].Loop, "Idle 应为循环动画");
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
@@ -2185,6 +2189,31 @@ public static class Program
                 var next = b.Step(16, world, CompanionMode.Lively, false);
                 Eq(fly ? PetBehaviorPhase.Fly : PetBehaviorPhase.Fall, next.Phase, "离开坐姿");
                 Near(seated.Top, next.Top, 2, "第一帧不跳回站立高度");
+            }
+        });
+
+        Run("空闲时原地打哈欠，保持轻放位置，至少间隔 90 秒，缺图不触发", () =>
+        {
+            var yawn = PetActionState.Yawn;
+            var world = MakeSingleWorld(out _, out _);
+            foreach (bool installed in new[] { true, false })
+            {
+                var b = NewBrain(new ScriptedRandom());
+                b.BeginDrag(935, 165);
+                b.EndDrag(world, true);
+                var set = installed ? AnimSet(PetActionState.Idle, yawn) : AnimSet(PetActionState.Idle);
+                int last = -1000, count = 0;
+                for (int i = 0; i < 1600; i++)
+                {
+                    var r = b.Step(100, world, CompanionMode.Lively, true, true, set);
+                    Near(935, r.Left, .01, "原地");
+                    Near(165, r.Top, .01, "不下坠");
+                    if (r.RequestedAnimation != yawn) continue;
+                    True(i - last >= 900, "不连续打哈欠");
+                    last = i;
+                    count++;
+                }
+                Eq(installed ? 2 : 0, count, "只播放已加载的哈欠");
             }
         });
 

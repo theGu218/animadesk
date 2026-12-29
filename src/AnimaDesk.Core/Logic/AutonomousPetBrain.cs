@@ -68,6 +68,7 @@ public sealed class AutonomousPetBrain
     private IReadOnlySet<PetActionState>? _availableAnimations;
 
     private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
+    private double _yawnCooldownMs;
     private double _seatProgress;
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
@@ -308,6 +309,7 @@ public sealed class AutonomousPetBrain
 
         double dtMs = Math.Min(deltaMs, MaxStepMs);
         double dt = dtMs / 1000.0;
+        _yawnCooldownMs = Math.Max(0, _yawnCooldownMs - dtMs);
         _lastMode = mode;
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
@@ -322,7 +324,7 @@ public sealed class AutonomousPetBrain
         switch (_phase)
         {
             case PetBehaviorPhase.Idle:
-                if (!_parked) StepIdle(dtMs, surfaces);
+                StepIdle(dtMs, surfaces);
                 break;
             case PetBehaviorPhase.Walk:
                 StepWalk(dt, surfaces);
@@ -402,6 +404,19 @@ public sealed class AutonomousPetBrain
         _decisionMs -= dtMs;
         if (_decisionMs > 0.0)
             return;
+
+        // 停在空白处也能偶尔打哈欠，但不会擅自离开用户放好的位置。
+        if (_yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true &&
+            _random.NextDouble() < (_lastMode == CompanionMode.Quiet ? .18 : .10))
+        {
+            EnterEmote(PetActionState.Yawn, 3000);
+            return;
+        }
+        if (_parked)
+        {
+            _decisionMs = RollIdleInterval();
+            return;
+        }
 
         if (_lastMode == CompanionMode.Quiet)
         {
@@ -725,6 +740,8 @@ public sealed class AutonomousPetBrain
     private void EnterEmote(PetActionState state, double durationMs)
     {
         _phase = PetBehaviorPhase.Emote;
+        if (state == PetActionState.Yawn)
+            _yawnCooldownMs = 90000;
         _emoteState = state;
         _emoteMs = durationMs;
         _vx = 0.0;

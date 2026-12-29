@@ -604,6 +604,8 @@ public partial class MainWindow : Window
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
         actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
         actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
+        if (_slicer.AvailableAnimations.Contains(PetActionState.Yawn))
+            actionRoot.Items.Add(MakeActionItem("困了，打个哈欠", PetActionState.Yawn));
         if (_slicer.AvailableAnimations.Contains(PetActionState.SitDangle))
             actionRoot.Items.Add(MakeActionItem("坐着晃腿", PetActionState.SitDangle));
         if (_slicer.AvailableAnimations.Contains(PetActionState.ReadBook))
