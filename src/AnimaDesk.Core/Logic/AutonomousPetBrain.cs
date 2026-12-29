@@ -90,6 +90,55 @@ public sealed class AutonomousPetBrain
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     internal bool HoldingPose { get; set; }
+    internal bool DailyGesturesEnabled { get; set; }
+    internal bool CanPlayDaily => DailyGesturesEnabled && !NeedsSeat &&
+        !(_parked && _parkingMode == ParkingMode.FreeHover) &&
+        _phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Emote;
+    private DailyGesture? _lastDaily;
+    private DailyGesture? _queuedDaily;
+    private double _dailyElapsed;
+    private double _releaseMs;
+
+    // 新动作沿用站立原画，独立计时。收势只改变关节权重，不快进眼睛和尾巴。
+    internal DailyPose? DailyPose => _phase == PetBehaviorPhase.Emote &&
+        _emoteState == PetActionState.Idle && _lastDaily is { } kind
+        ? new(kind, _dailyElapsed / 1000, _queuedDaily == null ? 1 : SmoothStep(_emoteMs / _releaseMs))
+        : null;
+
+    internal bool PlayDaily(DailyGesture kind)
+    {
+        if (!CanPlayDaily) return false;
+        if (DailyPose != null)
+        {
+            if (_queuedDaily == null)
+                _releaseMs = _emoteMs = Math.Min(_emoteMs, 240);
+            _queuedDaily = kind;
+        }
+        else StartDaily(kind);
+        return true;
+    }
+
+    private void StartDaily(DailyGesture kind)
+    {
+        _dailyElapsed = 0;
+        _queuedDaily = null;
+        _lastDaily = kind;
+        _lastChoice = PetActionState.Idle;
+        EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
+    }
+
+    private DailyGesture PickDaily()
+    {
+        double roll = _random.NextDouble();
+        bool sleepy = Personality.Mood == CompanionMood.Sleepy;
+        return _lastDaily switch
+        {
+            DailyGesture.DrowsyNod => roll < .5 ? DailyGesture.WingStretch : DailyGesture.TailPeek,
+            DailyGesture.WingStretch => roll < (sleepy ? .75 : .4) ? DailyGesture.DrowsyNod : DailyGesture.TailPeek,
+            DailyGesture.TailPeek => roll < (sleepy ? .75 : .4) ? DailyGesture.DrowsyNod : DailyGesture.WingStretch,
+            _ => roll < .33 ? DailyGesture.TailPeek : roll < .66 ? DailyGesture.WingStretch : DailyGesture.DrowsyNod
+        };
+    }
     internal CompanionPersonality Personality { get; } = new();
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private PetActionState? _lastActivity;
@@ -304,7 +353,7 @@ public sealed class AutonomousPetBrain
         }
         else if (_phase == PetBehaviorPhase.Activity && _currentAnim == _activityState)
             FinishActivity();
-        else if (_phase == PetBehaviorPhase.Emote && _currentAnim == _emoteState)
+        else if (_phase == PetBehaviorPhase.Emote && DailyPose == null && _currentAnim == _emoteState)
         {
             if (_emoteState == PetActionState.Wake)
                 EnterEmote(PetActionState.Wave, 3000);
@@ -400,9 +449,16 @@ public sealed class AutonomousPetBrain
                 StepWalk(dt, surfaces);
                 break;
             case PetBehaviorPhase.Emote:
+                bool daily = DailyPose.HasValue;
+                if (daily) _dailyElapsed += dtMs;
                 _emoteMs -= dtMs;
-                if (_emoteMs <= 0.0)
+                if (daily && !CanPlayDaily)
                     EnterIdle();
+                else if (_emoteMs <= 0.0)
+                {
+                    if (daily && _queuedDaily is { } next) StartDaily(next);
+                    else EnterIdle();
+                }
                 break;
             case PetBehaviorPhase.Fly:
                 StepFly(dtMs, surfaces, world.WorkAreas);
@@ -496,6 +552,9 @@ public sealed class AutonomousPetBrain
             choices.RemoveAt(index);
             switch (action)
             {
+                case PetActionState.Idle: // 以待机原画为基础的分层小动作。
+                    StartDaily(PickDaily());
+                    break;
                 case PetActionState.RunRight: // 走路只占一个名额，方向由目标决定。
                     if (!TryAutoWalk(surfaces)) continue;
                     break;
@@ -555,6 +614,8 @@ public sealed class AutonomousPetBrain
             choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
                 (quiet ? 36 : 20) + (Personality.Mood == CompanionMood.Content ? 12 : 0)));
         if (NeedsSeat) return choices;
+        if (CanPlayDaily && Has(PetActionState.Idle))
+            choices.Add((PetActionState.Idle, quiet ? 36 : 32));
         if (_yawnCooldownMs <= 0 && Has(PetActionState.Yawn))
             choices.Add((PetActionState.Yawn, Personality.Mood == CompanionMood.Sleepy ? 28 : 12));
         foreach (var gesture in Gestures)
@@ -672,8 +733,9 @@ public sealed class AutonomousPetBrain
                 }
             }
 
-            if (!handled && ((_walkDir > 0 && CenterX >= _walkTargetX) || (_walkDir < 0 && CenterX <= _walkTargetX)))
-                EnterIdle(); // 到达目标点
+            // 以本步开始时的剩余距离判定。中心换算为左上角再加回半宽会产生浮点尾差。
+            if (!handled && remaining <= speed * dt)
+                EnterIdle();
         }
 
         _facingRight = _walkDir >= 0;

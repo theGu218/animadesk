@@ -35,6 +35,7 @@ public static class Program
         RunHeadPatTests(manifest);
         RunPersonalityTests();
         RunCadenceChecks(manifest);
+        RunDailyGestureTests();
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -48,6 +49,75 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunDailyGestureTests()
+    {
+        var world = MakeSingleWorld(out var floor, out _);
+        var set = AnimSet(PetActionState.Idle, PetActionState.Fly, PetActionState.SitDangle);
+        Run("三种站姿小动作都能自主触发，安静模式不移动，不连续重复", () =>
+        {
+            var b = NewBrain(new Random(709));
+            LandOn(b, floor, world, true, 800);
+            b.DailyGesturesEnabled = true;
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            DailyGesture? last = null;
+            var seen = new HashSet<DailyGesture>();
+            for (int i = 0; i < 4000; i++)
+            {
+                var before = b.Phase;
+                b.Step(50, world, CompanionMode.Quiet, true, false, set);
+                if (before == PetBehaviorPhase.Idle && b.DailyPose is { } pose)
+                {
+                    True(pose.Kind != last, "不能连选相同动作");
+                    last = pose.Kind;
+                    seen.Add(pose.Kind);
+                }
+                Near(800, b.Body.CenterX, .01, "不移动");
+            }
+            Eq(3, seen.Count, "三种都出现");
+        });
+
+        Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
+        {
+            var b = NewBrain();
+            LandOn(b, floor, world, true, 800);
+            b.DailyGesturesEnabled = true;
+            void Tick() => b.Step(50, world, CompanionMode.Lively, true, false, set);
+            True(b.PlayDaily(DailyGesture.TailPeek), "主动点播");
+            for (int i = 0; i < 20; i++) Tick();
+            b.PlayDaily(DailyGesture.WingStretch);
+            b.PlayDaily(DailyGesture.DrowsyNod);
+            Tick();
+            True(b.DailyPose is { Kind: DailyGesture.TailPeek, Strength: > 0 and < 1 }, "还在收尾");
+            for (int i = 0; i < 6; i++) Tick();
+            Eq(DailyGesture.DrowsyNod, b.DailyPose!.Value.Kind, "最新点播优先");
+            for (int i = 0; i < 80; i++) Tick();
+            True(b.Phase == PetBehaviorPhase.Idle && b.DailyPose == null, "回待机");
+            b.PlayDaily(DailyGesture.WingStretch);
+            Tick();
+            b.BeginDrag(500, 100);
+            True(!b.PlayDaily(DailyGesture.TailPeek) && b.DailyPose == null, "拖起立即中止");
+            b.EndDrag(world, true);
+            True(!b.PlayDaily(DailyGesture.TailPeek), "悬停不播站姿");
+        });
+
+        Run("缺少绑定、学习中、睡觉和只够坐的窗沿均不被站姿小动作打断", () =>
+        {
+            var b = NewBrain();
+            LandOn(b, floor, world, true, 800);
+            True(!b.PlayDaily(DailyGesture.DrowsyNod), "未加载绑定");
+            b.DailyGesturesEnabled = true;
+            b.NotifyOneShotStarted(PetActionState.ReadBook);
+            True(!b.PlayDaily(DailyGesture.TailPeek) && b.Phase == PetBehaviorPhase.Activity, "读书中");
+            b.EnterSleep();
+            True(!b.PlayDaily(DailyGesture.WingStretch) && b.Phase == PetBehaviorPhase.Sleep, "睡眠中");
+            b.Step(16, world, CompanionMode.Quiet, true, false, set);
+            b.BeginDrag(500, 180 - 208 * .785);
+            b.EndDrag(new WorldSnapshot(world.WorkAreas, [floor, new PerchSurface(81, SurfaceKind.WindowTop, 300, 900, 180)]), true);
+            Eq(81L, b.Body.PerchedSurfaceId, "只够坐的窗沿");
+            True(!b.PlayDaily(DailyGesture.TailPeek), "不能站起");
+        });
     }
 
     private static void RunCadenceChecks(CharacterManifest manifest)
@@ -69,8 +139,9 @@ public static class Program
                 var b = new AutonomousPetBrain(600, 1400 - 345 * .965, 366, 345, new Random(20261229));
                 var player = new SpriteTimelinePlayer(manifest);
                 player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                b.DailyGesturesEnabled = true;
                 b.RestoreParking(settings, world, set);
-                int actions = 0, walks = 0, flights = 0, elapsed = 0, longest = 0;
+                int actions = 0, walks = 0, flights = 0, elapsed = 0, longest = 0, walkingMs = 0;
                 const int dt = 50;
                 for (int ms = 0; ms < 30 * 60 * 1000; ms += dt)
                 {
@@ -78,6 +149,8 @@ public static class Program
                     var before = b.Phase;
                     var step = b.Step(dt, world, mode, true, fly, set);
                     if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                    walkingMs = step.Phase == PetBehaviorPhase.Walk ? walkingMs + dt : 0;
+                    True(walkingMs < 10000, "小数坐标收步不能卡在散步循环");
                     if (before == PetBehaviorPhase.Idle)
                     {
                         elapsed += dt;
