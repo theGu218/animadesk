@@ -32,7 +32,10 @@ public enum PetActionState
     /// <summary>从当前翼角收翅落地。</summary>
     Land,
     /// <summary>困倦地闭眼、打哈欠、伸展龙翼。</summary>
-    Yawn
+    Yawn,
+    /// <summary>趴下蜷尾，与起身共用同一组过渡姿势。</summary>
+    CurlUp,
+    Wake
 }
 
 /// <summary>

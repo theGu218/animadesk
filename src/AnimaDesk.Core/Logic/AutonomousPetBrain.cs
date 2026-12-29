@@ -72,6 +72,7 @@ public sealed class AutonomousPetBrain
     private IReadOnlySet<PetActionState>? _availableAnimations;
 
     private double _walkMs;       // Walk 已持续时长（用于起步柔和加速）
+    private PetActionState _sleepStage;
     private double _yawnCooldownMs;
     private double _seatProgress;
     private double _seatDrop;
@@ -269,11 +270,20 @@ public sealed class AutonomousPetBrain
         EnterEmote(state, 6000.0); // 安全超时：外部若忘记通知完成也不会永远卡住
     }
 
-    /// <summary>一次性动作播完：仅当前是 Emote 时切回 Idle 并重掷自主决策计时。</summary>
+    /// <summary>按当前阶段接续动作。拖拽、飞行等已抢占的状态不接受过期回调。</summary>
     public void NotifyOneShotCompleted()
     {
-        if (_phase == PetBehaviorPhase.Emote)
-            EnterIdle();
+        if (_phase == PetBehaviorPhase.Sleep && _currentAnim == _sleepStage)
+        {
+            _sleepStage = _sleepStage == PetActionState.Yawn ? PetActionState.CurlUp : PetActionState.Sleep;
+        }
+        else if (_phase == PetBehaviorPhase.Emote && _currentAnim == _emoteState)
+        {
+            if (_emoteState == PetActionState.Wake)
+                EnterEmote(PetActionState.Wave, 3000);
+            else
+                EnterIdle();
+        }
     }
 
     /// <summary>外部或测试直接命令扑翅飞往指定落脚点（进入 Fly）。</summary>
@@ -293,15 +303,24 @@ public sealed class AutonomousPetBrain
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
+        if (_phase == PetBehaviorPhase.Sleep) return;
         _phase = PetBehaviorPhase.Sleep;
+        _sleepStage = PetActionState.Sleep;
+        if (_availableAnimations?.Contains(PetActionState.Sleep) == true &&
+            _availableAnimations.Contains(PetActionState.CurlUp))
+            _sleepStage = _availableAnimations.Contains(PetActionState.Yawn) ? PetActionState.Yawn : PetActionState.CurlUp;
         _vx = 0.0;
         _vy = 0.0;
     }
 
-    /// <summary>优雅叫醒：仅当前为 Sleep 时回到 Idle 并重掷下一次自主决策计时。</summary>
+    /// <summary>已趴下时先抬头起身。没有过渡素材或仍在打哈欠时可直接回应。</summary>
     public void WakeUp()
     {
-        if (_phase == PetBehaviorPhase.Sleep)
+        if (_phase != PetBehaviorPhase.Sleep) return;
+        if (_currentAnim is PetActionState.CurlUp or PetActionState.Sleep &&
+            _availableAnimations?.Contains(PetActionState.Wake) == true)
+            EnterEmote(PetActionState.Wake, 2200);
+        else
             EnterIdle();
     }
 
@@ -397,7 +416,7 @@ public sealed class AutonomousPetBrain
                 _availableAnimations is not null && _availableAnimations.Contains(PetActionState.Fly)
                     ? PetActionState.Fly
                     : PetActionState.DragHover,
-            PetBehaviorPhase.Sleep => PetActionState.Sleep,
+            PetBehaviorPhase.Sleep => _sleepStage,
             PetBehaviorPhase.Sit => PetActionState.SitDangle,
             PetBehaviorPhase.Activity => _activityState,
             // 甩出时延续已展开的振翅循环。失足、旧版拖拽图下落时先收翅，接住时再展开。
@@ -957,7 +976,11 @@ public sealed class AutonomousPetBrain
         LeaveSeat();
         _vx = _vy = 0;
         EndDrag(world, windowPerchEnabled);
-        if (sleeping) EnterSleep();
+        if (sleeping)
+        {
+            // 切换停放方式不重播入睡动作。
+            _phase = PetBehaviorPhase.Sleep;
+        }
     }
 
     public void SetFrequency(ActivityFrequency frequency)

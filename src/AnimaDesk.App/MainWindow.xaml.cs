@@ -529,7 +529,7 @@ public partial class MainWindow : Window
             if (_brain.Phase == PetBehaviorPhase.Sleep)
             {
                 _brain.WakeUp();
-                PlayInteraction(PetActionState.Wave);
+                if (_brain.Phase == PetBehaviorPhase.Idle) PlayInteraction(PetActionState.Wave);
                 SyncMenus();
                 return;
             }
@@ -695,7 +695,7 @@ public partial class MainWindow : Window
         {
             _brain.WakeUp();
             _motionFeel.TriggerPatBounce();
-            PlayInteraction(PetActionState.Wave);
+            if (_brain.Phase == PetBehaviorPhase.Idle) PlayInteraction(PetActionState.Wave);
         }
         else
         {

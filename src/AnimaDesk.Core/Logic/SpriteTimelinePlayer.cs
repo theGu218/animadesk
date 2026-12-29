@@ -89,6 +89,15 @@ public sealed class SpriteTimelinePlayer
             (uint)map[_frameIndex] < landing.Frames.Count)
             start = map[_frameIndex];
 
+        // 中途叫醒时从刚才的蜷尾姿势往回播，跳过熟睡后的睁眼段。
+        if (resolved == PetActionState.Wake && CurrentState == PetActionState.CurlUp)
+        {
+            var frame = CurrentFrameRef;
+            int match = _manifest.Animations[resolved].Frames.FindLastIndex(f =>
+                f.ToFrameRef(_manifest.Animations[resolved].Sheet) == frame);
+            if (match >= 0) start = match;
+        }
+
         StartState(resolved);
         _frameIndex = start;
     }

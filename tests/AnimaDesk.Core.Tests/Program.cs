@@ -141,7 +141,7 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(17, manifest.Animations.Count, "动画数量");
+            Eq(20, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq(120, fly.Frames.Count, "V3 完整循环");
             Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
@@ -1978,6 +1978,73 @@ public static class Program
             var min = new SpriteTimelinePlayer(MakeMinimalManifest());
             min.Play(PetActionState.Fly);
             Eq(PetActionState.Idle, min.CurrentState, "无 DragHover 时 Fly 应回退 Idle");
+        });
+
+        Run("睡觉完整流程按真实帧播放，醒来后挥手并保持放置点", () =>
+        {
+            var curl = PetActionState.CurlUp;
+            var wake = PetActionState.Wake;
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain();
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var set = manifest.Animations.Keys.ToHashSet();
+            var player = new SpriteTimelinePlayer(manifest);
+            player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+            void Tick(int ms)
+            {
+                for (int elapsed = 0; elapsed < ms; elapsed += 10)
+                {
+                    player.Advance(10);
+                    var step = b.Step(10, world, CompanionMode.Lively, true, true, set);
+                    if (step.RequestedAnimation is { } anim) player.Play(anim, step.RestartAnimation);
+                    Near(100, step.Left, .01, "睡觉横坐标");
+                    Near(100, step.Top, .01, "睡觉纵坐标");
+                }
+            }
+            Tick(10);
+            b.EnterSleep();
+            Tick(10);
+            Eq(PetActionState.Yawn, player.CurrentState, "先打哈欠");
+            Tick(2500);
+            Eq(curl, player.CurrentState, "蜷尾");
+            Tick(1300);
+            Eq(PetActionState.Sleep, player.CurrentState, "趴好");
+            Tick(15000);
+            Eq(PetActionState.Sleep, player.CurrentState, "三次呼吸后仍熟睡");
+            b.WakeUp();
+            Tick(10);
+            Eq(wake, player.CurrentState, "先抬眼");
+            Tick(1550);
+            Eq(PetActionState.Wave, player.CurrentState, "再挥手");
+            Tick(3000);
+            Eq(PetActionState.Idle, player.CurrentState, "站立");
+        });
+
+        Run("入睡中途叫醒按原路起身，拖动可立刻打断睡眠", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest);
+            var curl = PetActionState.CurlUp;
+            var wake = PetActionState.Wake;
+            p.Play(curl);
+            p.Advance(625);
+            var frame = p.CurrentFrameRef;
+            p.Play(wake);
+            Eq(frame, p.CurrentFrameRef, "不跳到熟睡第一帧");
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain();
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var set = manifest.Animations.Keys.ToHashSet();
+            BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Quiet, true, false, set);
+            Tick();
+            b.EnterSleep();
+            Tick();
+            b.BeginDrag(800, 175);
+            b.NotifyOneShotCompleted();
+            Eq(PetActionState.Fly, Tick().RequestedAnimation, "拖起展翅");
+            b.EndDrag(world, true);
+            Eq(PetActionState.Land, Tick().RequestedAnimation, "松手收翅");
+            b.NotifyOneShotCompleted();
+            Eq(PetActionState.Idle, Tick().RequestedAnimation, "不再自动入睡");
         });
 
         Run("Sleep/SitDangle/ReadBook/Coding 缺失均回退 Idle，未知状态仍回退 Idle", () =>
