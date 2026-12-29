@@ -46,11 +46,11 @@ internal static class Program
         invisible.Setters.Add(new Setter(UIElement.OpacityProperty, 0d));
         invisible.Setters.Add(new Setter(Window.ShowActivatedProperty, false));
         invisible.Setters.Add(new Setter(Window.ShowInTaskbarProperty, false));
-        var dir = Path.GetFullPath("characters/gpt-dragon");
-        var model = CharacterManifest.LoadFromFile(Path.Combine(dir, "character.json"));
+        var folder = Path.GetFullPath("characters/gpt-dragon");
+        var model = CharacterManifest.LoadFromFile(Path.Combine(folder, "character.json"));
         var store = new SettingsStore(Path.Combine(AppContext.BaseDirectory, "check-settings.json"));
         var cfg = new PetSettings { ClickThroughEnabled = true, LastLeft = 365, LastTop = 125 };
-        var pet = new MainWindow(model, Path.Combine(dir, model.Spritesheet), cfg, store)
+        var pet = new MainWindow(model, Path.Combine(folder, model.Spritesheet), cfg, store)
             { Opacity = 0, ShowActivated = false };
         try
         {
@@ -82,22 +82,31 @@ internal static class Program
                 Check(sprite.Source is not WriteableBitmap && player.CurrentState == activity, "摸头后继续播放");
             }
             Console.WriteLine("阅读与编程摸头通过");
+            var poses = Field<object>(pet, "_poses");
             var sheet = new DrawingVisual();
+            var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
             {
                 int row = 0;
-                foreach (var state in new[] { PetActionState.Idle, PetActionState.RunRight, PetActionState.RunLeft })
+                foreach (int dir in new[] { 1, -1 })
                 {
-                    int col = 0;
-                    foreach (var frame in model.Animations[state].Frames)
+                    for (int i = 0; i < 10; i++)
                     {
-                        Invoke("RenderFrame", frame.ToFrameRef(null));
-                        dc.DrawImage(((Image)pet.FindName("SpriteImage")).Source, new Rect(col++ * 144, row * 156, 144, 156));
+                        bool turn = i < 2;
+                        int col = turn ? 4 : i - 2;
+                        var frame = new SpriteFrameRef(null, turn ? (dir == 1 ? 9 : 10) : (dir == 1 ? 1 : 2), col);
+                        Invoke("RenderFrame", frame);
+                        var source = ((Image)pet.FindName("SpriteImage")).Source;
+                        var result = (BitmapSource)poses.GetType().GetMethod(turn ? "Turn" : "Stride", nonPublic)!
+                            .Invoke(poses, turn ? [source, dir, i * .95] : [source, dir, col, .15])!;
+                        Check(result.PixelWidth == 384 && result.PixelHeight == 416, "走姿保持原画分辨率");
+                        dc.DrawImage(result.Clone(), new Rect(i * 144, row * 156, 144, 156));
                     }
                     row++;
                 }
             }
-            var walk = new RenderTargetBitmap(1152, 468, 96, 96, PixelFormats.Pbgra32);
+            Console.WriteLine($"两侧转身和迈步共 20 张，含快照耗时 {drawTime.ElapsedMilliseconds} ms");
+            var walk = new RenderTargetBitmap(1440, 312, 96, 96, PixelFormats.Pbgra32);
             walk.Render(sheet);
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(walk));

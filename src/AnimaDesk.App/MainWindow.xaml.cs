@@ -77,7 +77,7 @@ public partial class MainWindow : Window
     private readonly MenuItem _menuScaleLarge;
 
     private SpriteFrameRef? _lastRenderedFrame;
-    private HeadPatRenderer? _patRenderer;
+    private PoseRenderer? _poses;
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _pointerDownOnHead;
@@ -308,10 +308,9 @@ public partial class MainWindow : Window
 
         if (walking && step.Phase == PetBehaviorPhase.Walk)
         {
-            // 以匀速时的步频为基准。只累计脚下走过的距离，不计窗沿平移和跨屏高度差。
-            const double referenceSpeed = 175;
+            // 只累计脚下走过的距离，不计窗沿平移和跨屏高度差。
             double distance = Math.Abs(step.VelocityX) * Math.Min(deltaMs, 100) / 1000;
-            _player.Advance(distance / referenceSpeed * 1000);
+            _player.Advance(SpriteTimelinePlayer.StrideTime(distance, _brain.Body.Height));
         }
 
         if (prevPhase == PetBehaviorPhase.Sleep && step.Phase != PetBehaviorPhase.Sleep)
@@ -432,9 +431,23 @@ public partial class MainWindow : Window
             int columns = anim.Columns ?? _manifest.Columns;
             var eyes = new SpriteFrameRef(anim.Sheet, cell / columns, cell % columns);
             _lastRenderedFrame = null;
-            _patRenderer ??= new HeadPatRenderer();
-            SpriteImage.Source = _patRenderer.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
+            _poses ??= new PoseRenderer();
+            SpriteImage.Source = _poses.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
                 _player.CurrentState, _player.PatElapsedMs);
+            return;
+        }
+        if (_brain?.Phase == PetBehaviorPhase.Walk && _manifest.Id == "gpt-dragon" &&
+            _player.CurrentState is PetActionState.RunLeft or PetActionState.RunRight)
+        {
+            int direction = _player.CurrentState == PetActionState.RunRight ? 1 : -1;
+            _poses ??= new PoseRenderer();
+            _lastRenderedFrame = null;
+            if (_brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
+                look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)
+                SpriteImage.Source = _poses.Turn(_slicer.GetFrame(new GridCoord(gaze.Row, gaze.Column)), direction, turn);
+            else
+                SpriteImage.Source = _poses.Stride(_slicer.GetFrame(frameRef), direction,
+                    _player.CurrentFrameIndex, _player.FrameProgress);
             return;
         }
         if (_lastRenderedFrame == frameRef)

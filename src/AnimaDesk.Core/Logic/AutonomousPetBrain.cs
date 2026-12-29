@@ -58,6 +58,17 @@ public sealed class AutonomousPetBrain
     private double _decisionMs;   // Idle 自主决策倒计时
     private double _fallMs;       // Fall 阶段已下落时长
     private double _walkTargetX;  // 散步目标中心 X
+    // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
+    internal double? TurnProgress
+    {
+        get
+        {
+            if (_phase != PetBehaviorPhase.Walk) return null;
+            double remaining = Math.Abs(_walkTargetX - CenterX);
+            double progress = Math.Min(_walkMs / 145, remaining / 5);
+            return progress < 1 ? SmoothStep(progress) : null;
+        }
+    }
     private int _walkDir;         // 散步方向（+1 右 / -1 左）
     private PetActionState _emoteState; // 当前 Emote 动作
     private double _emoteMs;      // Emote 剩余时长（安全超时，外部播完会提前通知）
@@ -599,7 +610,7 @@ public sealed class AutonomousPetBrain
         _vx = speed * _walkDir; // 输出真实瞬时水平速度
         _vy = 0.0;
 
-        double move = speed * dt * _walkDir;
+        double move = Math.Min(speed * dt, Math.Max(0, remaining)) * _walkDir;
         double newCenter = CenterX + move;
         bool handled = false;
 

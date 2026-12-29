@@ -7,7 +7,7 @@ namespace AnimaDesk.App.Rendering;
 
 // GPT 小姐原画的关节位置与 tools/render_companion_actions.mjs 中的摸头样片共用 384×416 坐标。
 // 只在回应期间更新。缓存原帧、眼皮与采样缓冲，固定鞋底，手部和道具一起跟随肩膀。
-internal sealed class HeadPatRenderer
+internal sealed class PoseRenderer
 {
     private const int W = 384, H = 416, Grid = 8;
     private readonly uint[] _pose = new uint[W * H];
@@ -17,20 +17,61 @@ internal sealed class HeadPatRenderer
     private readonly WriteableBitmap _frame = new(W, H, 96, 96, PixelFormats.Pbgra32, null);
     private readonly (double X, double Y)[,] _joints = new (double, double)[H / Grid + 1, W / Grid + 1];
     private BitmapSource? _source;
+    private BitmapSource? _closedEyes;
+
+    // 转身先让视线移向目的地，重心移到支撑脚，再抬另一只脚。收步反向使用。
+    internal BitmapSource Turn(BitmapSource pose, int direction, double progress)
+    {
+        if (!SetPose(pose, null)) return pose;
+        double lead = Ease(progress, 0, .84);
+        double shift = Ease(progress, .18, 1);
+        for (int y = 0; y <= H; y += Grid)
+        for (int x = 0; x <= W; x += Grid)
+        {
+            double head = Ease(y, 253, 202);
+            double torso = Ease(y, 371, 266);
+            double foot = Zone(x, y, 192 + direction * 17, 388, 21, 36);
+            double hair = Zone(x, y, direction > 0 ? 102 : 273, 222, 41, 70);
+            double tx = direction * (lead * head * 10 + shift * torso * 7 + shift * foot * 8);
+            double squeeze = (x - 192) * (.05 * head * lead + .08 * torso * shift);
+            _joints[y / Grid, x / Grid] = (squeeze - tx + direction * hair * 5 * (lead - shift),
+                -torso * 6 * shift + foot * 6 * shift);
+        }
+        return Paint();
+    }
+
+    // 只移动接触地面的鞋和小腿，帧间让支撑点逆向补偿窗口位移。腾空帧沿用原画。
+    internal BitmapSource Stride(BitmapSource pose, int direction, int index, double progress)
+    {
+        ReadOnlySpan<int> shoe = direction > 0 ? [0, 233, 201, 0, 255, 218, 199, 0] : [0, 173, 162, 230, 0, 183, 159, 223];
+        if ((uint)index >= shoe.Length || shoe[index] == 0 || !SetPose(pose, null)) return pose;
+        double correction = direction * (progress - .5) * 28;
+        for (int y = 0; y <= H; y += Grid)
+        for (int x = 0; x <= W; x += Grid)
+        {
+            double contact = Ease(y, 335, 380) * Ease(Math.Abs(x - shoe[index]), 59, 22);
+            _joints[y / Grid, x / Grid] = (contact * correction, 0);
+        }
+        return Paint();
+    }
+
+    private bool SetPose(BitmapSource pose, BitmapSource? eyes)
+    {
+        if (pose.PixelWidth != W || pose.PixelHeight != H ||
+            (eyes != null && (eyes.PixelWidth != W || eyes.PixelHeight != H))) return false;
+        if (_source == pose && _closedEyes == eyes) return true;
+        new FormatConvertedBitmap(pose, PixelFormats.Pbgra32, null, 0).CopyPixels(_pose, W * 4, 0);
+        if (eyes != null)
+            new FormatConvertedBitmap(eyes, PixelFormats.Pbgra32, null, 0).CopyPixels(_eyes, W * 4, 0);
+        Array.Copy(_pose, _texture, _pose.Length);
+        _source = pose;
+        _closedEyes = eyes;
+        return true;
+    }
 
     internal BitmapSource Render(BitmapSource pose, BitmapSource eyes, PetActionState state, double elapsedMs)
     {
-        if (pose.PixelWidth != W || pose.PixelHeight != H || eyes.PixelWidth != W || eyes.PixelHeight != H)
-            return pose;
-
-        if (_source != pose)
-        {
-            new FormatConvertedBitmap(pose, PixelFormats.Pbgra32, null, 0).CopyPixels(_pose, W * 4, 0);
-            new FormatConvertedBitmap(eyes, PixelFormats.Pbgra32, null, 0).CopyPixels(_eyes, W * 4, 0);
-            Array.Copy(_pose, _texture, _pose.Length);
-            _source = pose;
-        }
-
+        if (!SetPose(pose, eyes)) return pose;
         double t = elapsedMs / 1000;
         double bow = Pulse(t, .45, 1.16, .6);
         double shoulder = Pulse(t - .12, .43, 1.16, .58);
@@ -67,6 +108,11 @@ internal sealed class HeadPatRenderer
                 (state == PetActionState.Idle ? -2 : 6) * shoulder * hands;
             _joints[y / Grid, x / Grid] = (dx, dy);
         }
+        return Paint();
+    }
+
+    private BitmapSource Paint()
+    {
         Sample();
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;

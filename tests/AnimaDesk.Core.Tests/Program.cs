@@ -3016,6 +3016,38 @@ public static class Program
             True(!r2.JustLanded, "脉冲仅一帧，次帧应消费完毕");
         });
 
+        Run("开始散步先转头，停下前收步，途中拖起立即取消转身", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain(new ScriptedRandom());
+            LandOn(b, floor, world, true, 930);
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunRight, PetActionState.RunLeft);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void Tick() => b.Step(16, world, CompanionMode.Lively, true, false, set);
+            for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick();
+            True(b.TurnProgress is <= .01, "起步先看向目标");
+            bool running = false, braking = false;
+            for (int i = 0; i < 300 && b.Phase == PetBehaviorPhase.Walk; i++)
+            {
+                Tick();
+                if (b.TurnProgress == null && b.Phase == PetBehaviorPhase.Walk) running = true;
+                if (running && b.TurnProgress is < .7) braking = true;
+            }
+            True(running && braking && b.Phase == PetBehaviorPhase.Idle, "侧身移动后转正");
+            True(b.TurnProgress == null, "结束没有残留");
+            for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick();
+            True(b.TurnProgress.HasValue, "第二次转身");
+            b.BeginDrag(50, 90);
+            True(b.TurnProgress == null, "拖起优先");
+        });
+
+        Run("散步步频与显示尺寸对应，窗口平移不计入脚下距离", () =>
+        {
+            Near(920, SpriteTimelinePlayer.StrideTime(128, 230), .01, "默认一圈");
+            Near(920, SpriteTimelinePlayer.StrideTime(192, 345), .01, "150% 一圈");
+            Near(0, SpriteTimelinePlayer.StrideTime(0, 345), .01, "原地跟窗");
+        });
+
         Run("Walk 平滑加减速与速度输出：起步柔和、中段满速、末段减速、方向一致", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);

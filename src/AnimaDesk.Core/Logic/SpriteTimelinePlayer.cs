@@ -12,6 +12,12 @@ public sealed class SpriteTimelinePlayer
     private int _frameIndex;
     // 当前帧已经消耗的毫秒数（0 <= _elapsedInFrame < 当前帧时长）。
     private double _elapsedInFrame;
+    // 原画一个步态周期 920 ms，接触帧的支撑脚相差约 32/384 图素。
+    // 窗口在 100% 时高 230，8 步相位共前进约 128 物理像素。
+    internal static double StrideTime(double distance, double height)
+        => height > 0 ? 920 * distance * 230 / (128 * height) : 0;
+
+    internal double FrameProgress => _elapsedInFrame / _manifest.Animations[CurrentState].Frames[_frameIndex].DurationMs;
     internal const double PatDurationMs = 1950;
     private double? _waitForPat;
     private int _patFrame;
