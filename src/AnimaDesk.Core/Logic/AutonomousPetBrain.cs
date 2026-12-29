@@ -53,7 +53,7 @@ public sealed class AutonomousPetBrain
     private double _vy;
     private long? _perchedId;
     private ParkingMode _parkingMode;
-    private bool _parked; // 手动放在空白处，保留位置直到再次拖动或明确起飞。
+    private bool _parked; // 手动放在空白处，只有开启探索或明确起飞才离开。
     private PetBehaviorPhase _phase = PetBehaviorPhase.Idle;
     private bool _facingRight = true;
     private CompanionMode _lastMode = CompanionMode.Lively;
@@ -454,30 +454,37 @@ public sealed class AutonomousPetBrain
         if (_decisionMs > 0.0)
             return;
 
-        // 停在空白处也能偶尔打哈欠，但不会擅自离开用户放好的位置。
+        // 空中延续振翅，不抽取站姿动作。松手后的第一次选择也必须等完整个待机间隔。
+        if (_parked && _parkingMode == ParkingMode.FreeHover)
+        {
+            if (_lastMode == CompanionMode.Lively && _allowRandomFlight &&
+                _availableAnimations?.Contains(PetActionState.Fly) == true && TryAutoFly(surfaces))
+                return;
+            _decisionMs = RollIdleInterval();
+            return;
+        }
+
         if (_yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true &&
             _random.NextDouble() < (_lastMode == CompanionMode.Quiet ? .18 : .10))
         {
             EnterEmote(PetActionState.Yawn, 3000);
             return;
         }
-        if (_parked || _parkingMode == ParkingMode.StandInPlace)
+        if (_parkingMode == ParkingMode.StandInPlace)
         {
             // 原地站立可以在窗沿读书、晃腿或按开关出行。无论落在哪，都不自动散步。
-            if (_parkingMode == ParkingMode.StandInPlace && _lastMode == CompanionMode.Lively)
+            if (_lastMode == CompanionMode.Lively)
             {
                 if (_allowRandomFlight && _random.NextDouble() < .15 && TryAutoFly(surfaces))
                     return;
                 if (TrySitOnWindow(surfaces))
                     return;
             }
-            // 站立允许原地学习，空中悬停仅在手动点播时拿出道具。
-            if (_parkingMode == ParkingMode.StandInPlace &&
-                TryEnterActivity(_lastMode == CompanionMode.Quiet ? QuietActivityChance : LivelyActivityChance))
+            if (TryEnterActivity(_lastMode == CompanionMode.Quiet ? QuietActivityChance : LivelyActivityChance))
                 return;
 
             // 依照活跃频率做原地动作。
-            if (_parkingMode == ParkingMode.StandInPlace && _random.NextDouble() < .6)
+            if (_random.NextDouble() < .6)
             {
                 int count = _lastMode == CompanionMode.Quiet ? 2 : StandingEmotes.Length;
                 var gesture = StandingEmotes[(int)(_random.NextDouble() * count)];
@@ -970,16 +977,21 @@ public sealed class AutonomousPetBrain
     private bool TryAutoFly(List<PerchSurface> surfaces)
     {
         var candidates = new List<PerchSurface>();
+        PerchSurface? below = null;
         foreach (var s in surfaces)
         {
-            bool eligible = s.Kind == SurfaceKind.WindowTop
-                || (s.Kind == SurfaceKind.TaskbarFloor && s.SurfaceId != _perchedId);
-            if (!eligible)
-                continue;
-            double sc = (s.Left + s.Right) * 0.5;
-            if (Math.Abs(sc - CenterX) >= MinFlyDistance)
+            if (s.SurfaceId == _perchedId) continue;
+            double dx = (s.Left + s.Right) * .5 - CenterX;
+            double dy = s.TopY - FootY;
+            if (dx * dx + dy * dy < MinFlyDistance * MinFlyDistance) continue;
+            // 正上方的窗沿也可探索。近乎垂直落到本屏地面作为备选。
+            if (s.Kind == SurfaceKind.TaskbarFloor && Math.Abs(dx) < MinFlyDistance && CenterInSurface(CenterX, s))
+                below = s;
+            else
                 candidates.Add(s);
         }
+        if (candidates.Count == 0 && below is PerchSurface ground)
+            candidates.Add(ground);
         if (candidates.Count == 0)
         {
             // 单屏没有合适窗口时也能在桌面两侧之间换个位置。
