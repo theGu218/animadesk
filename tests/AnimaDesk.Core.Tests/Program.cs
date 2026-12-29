@@ -36,6 +36,7 @@ public static class Program
         RunPersonalityTests();
         RunCadenceChecks(manifest);
         RunDailyGestureTests();
+        RunSeatBlendTests(manifest);
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -49,6 +50,48 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunSeatBlendTests(CharacterManifest manifest)
+    {
+        foreach (var state in new[] { PetActionState.ReadBook, PetActionState.Coding })
+        Run($"{state} 只在双手空闲时坐下起身，窗沿先收腿，拖起随时取消", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var edge);
+            var set = manifest.Animations.Keys.ToHashSet();
+            foreach (var surface in new[] { floor, edge })
+            {
+                var b = NewBrain();
+                LandOn(b, surface, world, true, 640);
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                b.NotifyOneShotStarted(state);
+                void Tick(int dt)
+                {
+                    player.Advance(dt);
+                    var step = b.Step(dt, world, CompanionMode.Quiet, true, false, set);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                }
+                Tick(10);
+                Near(0, b.SeatTransition(player)!.Value, .001, "站姿切入");
+                Tick(100);
+                True(b.SeatTransition(player) is > .3 and < .5, "按首帧时长过渡");
+                for (int i = 0; i < 20; i++) Tick(10);
+                True(b.SeatTransition(player) is null, "拿道具不能被覆盖");
+                int length = manifest.Animations[state].Frames.Sum(f => f.DurationMs);
+                for (int i = 300; i < length - 170; i++) Tick(1);
+                if (surface == edge)
+                {
+                    True(b.SeatTransition(player) == null, "窗沿还需保持空手坐姿");
+                    Tick(90);
+                    Tick(80);
+                    True(b.SeatTransition(player) is > .6 and < 1, "收腿时才起身");
+                }
+                else True(b.SeatTransition(player) is > .4 and < .6, "地面利用最后一帧起身");
+                b.BeginDrag(0, 0);
+                True(b.SeatTransition(player) == null, "拖起取消过渡");
+            }
+        });
     }
 
     private static void RunDailyGestureTests()

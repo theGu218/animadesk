@@ -449,6 +449,15 @@ public partial class MainWindow : Window
 
     private void RenderFrame(SpriteFrameRef frameRef)
     {
+        if (HasDragonRig && _brain?.SeatTransition(_player) is double sit &&
+            _slicer.AvailableAnimations.Contains(PetActionState.SitDangle))
+        {
+            _poses ??= new PoseRenderer();
+            _lastRenderedFrame = null;
+            SpriteImage.Source = _poses.Seat(_slicer.GetFrame(new GridCoord(0, 0)),
+                _slicer.GetFrame(frameRef), sit);
+            return;
+        }
         if (_brain?.DailyPose is { } pose)
         {
             _poses ??= new PoseRenderer();

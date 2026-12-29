@@ -938,6 +938,21 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
     }
 
+    // 0 是站立，1 是空手坐稳。只有空手的时间段才允许替换原帧。
+    internal double? SeatTransition(SpriteTimelinePlayer player)
+    {
+        if (NeedsSeat || (_parked && _parkingMode == ParkingMode.FreeHover)) return null;
+        if (_phase == PetBehaviorPhase.Sit && player.CurrentState == PetActionState.SitDangle)
+            return _seatProgress < 1 ? _seatProgress : null;
+        if (_phase != PetBehaviorPhase.Activity || player.CurrentState != _activityState) return null;
+        if (player.CurrentFrameIndex == 0 && _seatProgress < 1) return player.FrameProgress;
+        if (player.OnLastFrame && !RiseAfterActivity) return 1 - player.FrameProgress;
+        return null;
+    }
+
+    private bool RiseAfterActivity => _seatDrop > 0 &&
+        _availableAnimations?.Contains(PetActionState.SitDangle) == true;
+
     // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
     private void UpdateSeatOffset(double dtMs, WorldSnapshot world, List<PerchSurface> surfaces)
     {
@@ -973,7 +988,7 @@ public sealed class AutonomousPetBrain
     // 窗沿起身时延续收尾的空手坐姿，等鞋子回到平台后再切换站姿。
     private void FinishActivity()
     {
-        if (_seatDrop > 0 && _availableAnimations?.Contains(PetActionState.SitDangle) == true)
+        if (RiseAfterActivity)
             EnterSit(SeatTransitionMs);
         else
             EnterIdle();

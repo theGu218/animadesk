@@ -234,6 +234,46 @@ internal static class Program
             }
             Console.WriteLine("阅读与编程摸头通过");
             var poses = Field<object>(pet, "_poses");
+            var sitting = model.Animations[PetActionState.ReadBook];
+            Invoke("RenderFrame", new SpriteFrameRef(null, 0, 0));
+            var standing = ((Image)pet.FindName("SpriteImage")).Source;
+            Invoke("RenderFrame", sitting.Frames[0].ToFrameRef(sitting.Sheet));
+            var seated = ((Image)pet.FindName("SpriteImage")).Source;
+            // 以左右眼深色线条的重心检查左右漂移，避免两张脸错位后又突然对齐。
+            static double EyeCenter(BitmapSource frame)
+            {
+                var pixels = new uint[112 * 44];
+                new FormatConvertedBitmap(frame, PixelFormats.Pbgra32, null, 0)
+                    .CopyPixels(new Int32Rect(128, 174, 112, 44), pixels, 112 * 4, 0);
+                double total = 0, moment = 0;
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    double ink = Math.Max(0, 135 - (int)((pixels[i] >> 8) & 255));
+                    total += ink;
+                    moment += ink * (i % 112);
+                }
+                return moment / total;
+            }
+            var transition = new DrawingVisual();
+            double previous = EyeCenter((BitmapSource)standing);
+            using (var scene = transition.RenderOpen())
+            {
+                for (int i = 0; i <= 10; i++)
+                {
+                    var source = (BitmapSource)poses.GetType().GetMethod("Seat", nonPublic)!
+                        .Invoke(poses, [standing, seated, i / 10.0])!;
+                    if (i == 0 || i == 10) Check(source == (i == 0 ? standing : seated), "坐姿起止帧复用原画");
+                    double center = EyeCenter(source);
+                    Check(Math.Abs(center - previous) < 2, $"坐姿过渡第 {i} 步眼睛横向跳动 {center - previous:F2} 像素");
+                    previous = center;
+                    scene.DrawImage(source.Clone(), new Rect((i % 6) * 192, i / 6 * 208, 192, 208));
+                }
+            }
+            var seats = new RenderTargetBitmap(1152, 416, 96, 96, PixelFormats.Pbgra32);
+            seats.Render(transition);
+            var seatPng = new PngBitmapEncoder();
+            seatPng.Frames.Add(BitmapFrame.Create(seats));
+            using (var stream = File.Create(Path.Combine(AppContext.BaseDirectory, "seat.png"))) seatPng.Save(stream);
             var sheet = new DrawingVisual();
             var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
