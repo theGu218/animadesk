@@ -1,0 +1,96 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+internal static partial class Program
+{
+    private const int Width = 384, Height = 416;
+
+    private static uint[] ReadLayer(BitmapSource image)
+    {
+        var data = new uint[Width * Height];
+        new FormatConvertedBitmap(image, PixelFormats.Pbgra32, null, 0).CopyPixels(data, Width * 4, 0);
+        return data;
+    }
+
+    private static BitmapSource LayerImage(uint[] pixels) =>
+        BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Width * 4);
+
+    private static void CheckLayers(object poses, BitmapSource original)
+    {
+        var source = ReadLayer(original);
+        var body = ReadLayer(Field<BitmapSource>(poses, "_front"));
+        var wings = Field<uint[]>(poses, "_wingLayer");
+        var tail = Field<uint[]>(poses, "_tailLayer");
+        // 原画中压在翼根前的发束和下方发梢，不能被展翼动作拉走。
+        foreach (var (x, y) in new[] { (90, 238), (81, 292), (264, 273), (267, 279), (301, 246) })
+        {
+            int i = y * Width + x;
+            Check(source[i] != 0 && body[i] == source[i], $"发丝误入活动图层 {x},{y}");
+        }
+        foreach (var (x, y) in new[] { (72, 265), (97, 260), (283, 259), (304, 263) })
+            Check(wings[y * Width + x] != 0, $"翼膜缺失 {x},{y}");
+        for (int y = 260; y < 280; y++)
+        for (int x = 280; x < 330; x++)
+            if (body[y * Width + x] != 0)
+                throw new InvalidOperationException($"右翼抬起后残留描边 {x},{y}");
+        var left = new uint[source.Length];
+        var right = new uint[source.Length];
+        var restored = new uint[source.Length];
+        for (int i = 0; i < source.Length; i++)
+        {
+            (i % Width < Width / 2 ? left : right)[i] = wings[i];
+            int layers = (body[i] == 0 ? 0 : 1) + (wings[i] == 0 ? 0 : 1) + (tail[i] == 0 ? 0 : 1);
+            if (layers > 1) throw new InvalidOperationException($"站姿分层覆盖冲突 {i % Width},{i / Width}");
+            restored[i] = body[i] | wings[i] | tail[i];
+        }
+        Check(source.SequenceEqual(restored), "重新合成站姿必须逐像素匹配原画");
+        uint[][] parts = [body, left, right, tail];
+        string[] names = ["身体与前景", "画面左翼", "画面右翼", "可见尾巴"];
+        var crops = new Int32Rect[parts.Length];
+        for (int n = 0; n < parts.Length; n++)
+        {
+            var visible = Enumerable.Range(0, source.Length).Where(i => parts[n][i] != 0).ToArray();
+            Check(visible.Length > 0, names[n] + "不能为空");
+            int x = visible.Min(i => i % Width), y = visible.Min(i => i / Width);
+            crops[n] = new Int32Rect(x, y, visible.Max(i => i % Width) - x + 1, visible.Max() / Width - y + 1);
+            Console.WriteLine($"{names[n]} 可见像素 {visible.Length}，范围 {crops[n]}");
+        }
+        Console.WriteLine($"站姿复合校验 {restored.Length} 像素一致");
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            void Label(string label, double x, double y, double size = 17)
+            {
+                var line = new FormattedText(label, CultureInfo.GetCultureInfo("zh-CN"),
+                    FlowDirection.LeftToRight, new Typeface("Microsoft YaHei UI"), size,
+                    new SolidColorBrush(Color.FromRgb(69, 61, 96)), 1);
+                dc.DrawText(line, new Point(x - line.Width / 2, y));
+            }
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(245, 245, 253)), null, new Rect(0, 0, 1056, 646));
+            Label("GPT 小姐    /    站姿分层与还原检查", 528, 22, 22);
+            BitmapSource[] top = [original, LayerImage(body), LayerImage(restored)];
+            string[] labels = ["站姿原画", "移开翅膀与尾巴", "重新合成 · 像素完全一致"];
+            for (int n = 0; n < 3; n++)
+            {
+                int center = 176 + n * 352;
+                dc.DrawImage(top[n], new Rect(center - 144, 56, 288, 312));
+                Label(labels[n], center, 377);
+                var crop = new CroppedBitmap(LayerImage(parts[n + 1]), crops[n + 1]);
+                double w = crop.PixelWidth * 1.35, h = crop.PixelHeight * 1.35;
+                dc.DrawImage(crop, new Rect(center - w / 2, 505 - h / 2, w, h));
+                Label(names[n + 1], center, 596);
+            }
+        }
+        var sheet = new RenderTargetBitmap(1056, 646, 96, 96, PixelFormats.Pbgra32);
+        sheet.Render(visual);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(sheet));
+        using var file = File.Create(Path.Combine(AppContext.BaseDirectory, "rig-layers.png"));
+        png.Save(file);
+    }
+}

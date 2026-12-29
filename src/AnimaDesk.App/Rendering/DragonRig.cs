@@ -8,8 +8,14 @@ namespace AnimaDesk.App.Rendering;
 internal sealed partial class PoseRenderer
 {
     // 轮廓来自这张站姿原画。翼根在发丝后，尾巴在裙摆后，两只鞋始终跟随根节点。
-    private const string LeftWing = "M50,285 L56,254 L97,234 Q105,229 107,242 Q111,253 123,258 L118,266 Q110,266 106,277 Q98,267 86,285 L82,299 L60,299 Z";
-    private const string RightWing = "M253,255 Q270,253 272,235 Q276,231 283,238 L327,263 L334,284 L315,282 Q304,270 294,279 Q280,263 271,278 L261,285 L255,276 L260,270 Z";
+    private const string LeftWing =
+        "M50,286 L55,255 L86,245 Q96,238 103,235 Q108,233 105,241 " +
+        "Q104,254 116,254 L121,261 Q122,266 117,267 Q109,267 105,277 " +
+        "Q99,270 92,277 L85,286 Z";
+    private const string RightWing =
+        "M255,255 Q278,252 273,235 Q276,232 282,237 Q302,247 314,258 " +
+        "L332,274 L331,284 L315,284 L280,282 L274,275 " +
+        "Q273,265 261,259 L255,259 Z";
     private const string Tail = "M232,368 Q252,373 271,355 L266,348 Q284,346 287,332 L265,305 L258,300 L265,287 L272,277 Q280,263 294,279 Q304,270 315,282 L345,319 L325,383 L274,400 L229,386 Z";
 
     private BitmapSource? _front;
@@ -47,6 +53,7 @@ internal sealed partial class PoseRenderer
             }
         }
 
+        // 右翼的下缘进入尾巴轮廓少许。先取尾巴，再取余下的翼膜，避免两张蒙版各自取整后漏掉描线。
         Cut(Tail, _tailLayer);
         Cut(LeftWing, _wingLayer);
         Cut(RightWing, _wingLayer);

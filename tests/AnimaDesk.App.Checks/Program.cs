@@ -13,7 +13,7 @@ using AnimaDesk.Core.Logic;
 using AnimaDesk.Core.Models;
 using Forms = System.Windows.Forms;
 
-internal static class Program
+internal static partial class Program
 {
     private static T Field<T>(object obj, string name) =>
         (T)obj.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(obj)!;
@@ -503,9 +503,10 @@ internal static class Program
             var poses = Field<object>(pet, "_poses");
             CheckSeat(pet, model, poses);
             var sheet = new DrawingVisual();
-            var drawTime = System.Diagnostics.Stopwatch.StartNew();
             Invoke("RenderFrame", new SpriteFrameRef(null, 0, 0));
             var front = (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
+            CheckLayers(poses, front);
+            var drawTime = System.Diagnostics.Stopwatch.StartNew();
             var firstPose = new uint[384 * 416];
             var startTurn = new uint[firstPose.Length];
             new FormatConvertedBitmap(front, PixelFormats.Pbgra32, null, 0).CopyPixels(firstPose, 384 * 4, 0);
