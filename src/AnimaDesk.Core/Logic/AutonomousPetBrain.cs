@@ -33,15 +33,8 @@ public sealed class AutonomousPetBrain
     private const double WalkDecelMs = 180.0;      // 距目标最后柔和减速时长
     private const double WalkStartSpeedRatio = 0.35; // 起步初始速度比例
     private const double WalkMinSpeedRatio = 0.12;   // 减速末段最低速度比例（保证能走到目标）
-    private const double SitDangleChance = 0.45;   // 停靠窗沿且解锁 SitDangle 时进入晃腿的概率
-    private const double QuietActivityChance = 0.50; // 安静模式解锁看书/写代码时进入活动的概率
-    private const double LivelyActivityChance = 0.20; // 活泼模式解锁看书/写代码时进入活动的概率
-
-    private static readonly PetActionState[] LivelyEmotes =
+    private static readonly PetActionState[] Gestures =
         { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Jump, PetActionState.Wave };
-
-    private static readonly PetActionState[] StandingEmotes =
-        { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Wave };
 
     private readonly Random _random;
 
@@ -80,6 +73,7 @@ public sealed class AutonomousPetBrain
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private PetActionState? _lastActivity;
+    private PetActionState? _lastChoice;
     private PetActionState _activityState; // 当前 Activity 动作（ReadBook / Coding）
 
     // 落地单帧脉冲：LandOn 时记录冲击速度，MakeResult 输出 JustLanded 的那一帧消费。
@@ -464,117 +458,105 @@ public sealed class AutonomousPetBrain
             return;
         }
 
-        if (_yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true &&
-            _random.NextDouble() < (_lastMode == CompanionMode.Quiet ? .18 : .10))
+        // 只从可用动作里选。运动若找不到落点，本轮去掉它再选，不重等一整个间隔。
+        var choices = IdleChoices(surfaces);
+        while (choices.Count > 0)
         {
-            EnterEmote(PetActionState.Yawn, 3000);
+            int index = PickIdleChoice(choices);
+            var action = choices[index].Action;
+            choices.RemoveAt(index);
+            switch (action)
+            {
+                case PetActionState.RunRight: // 走路只占一个名额，方向由目标决定。
+                    if (!TryAutoWalk(surfaces)) continue;
+                    break;
+                case PetActionState.Fly:
+                    if (!TryAutoFly(surfaces)) continue;
+                    break;
+                case PetActionState.SitDangle:
+                    EnterSit(8000 + _random.NextDouble() * 8000);
+                    break;
+                case PetActionState.ReadBook:
+                case PetActionState.Coding:
+                    EnterActivity(action);
+                    break;
+                default:
+                    EnterEmote(action, 3200);
+                    break;
+            }
+            _lastChoice = action;
             return;
         }
-        if (_parkingMode == ParkingMode.StandInPlace)
-        {
-            // 原地站立可以在窗沿读书、晃腿或按开关出行。无论落在哪，都不自动散步。
-            if (_lastMode == CompanionMode.Lively)
-            {
-                if (_allowRandomFlight && _random.NextDouble() < .15 && TryAutoFly(surfaces))
-                    return;
-                if (TrySitOnWindow(surfaces))
-                    return;
-            }
-            if (TryEnterActivity(_lastMode == CompanionMode.Quiet ? QuietActivityChance : LivelyActivityChance))
-                return;
-
-            // 依照活跃频率做原地动作。
-            if (_random.NextDouble() < .6)
-            {
-                int count = _lastMode == CompanionMode.Quiet ? 2 : StandingEmotes.Length;
-                var gesture = StandingEmotes[(int)(_random.NextDouble() * count)];
-                if (_availableAnimations?.Contains(gesture) == true)
-                {
-                    EnterEmote(gesture, 3200);
-                    return;
-                }
-            }
-            _decisionMs = RollIdleInterval();
-            return;
-        }
-
-        if (_lastMode == CompanionMode.Quiet)
-        {
-            // 安静模式：绝不主动 Walk / Fly；解锁看书/写代码时可安静进入 Activity，否则极克制地偶尔播安静小动作。
-            if (TryEnterActivity(QuietActivityChance))
-                return;
-            var quiet = _random.NextDouble() < 0.5 ? PetActionState.Think : PetActionState.Review;
-            EnterEmote(quiet, 2000.0 + _random.NextDouble() * 1500.0);
-            return;
-        }
-
-        if (TrySitOnWindow(surfaces)) return;
-
-        // 活泼模式解锁看书/写代码时，允许偶尔安静进入 Activity。
-        if (TryEnterActivity(LivelyActivityChance))
-            return;
-
-        double r = _random.NextDouble();
-        if (r < 0.40)
-        {
-            if (!TryAutoWalk(surfaces))
-                EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
-        }
-        else if (r < 0.65)
-        {
-            EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
-        }
-        else if (r < 0.87)
-        {
-            if (_allowRandomFlight)
-            {
-                if (!TryAutoFly(surfaces) && !TryAutoWalk(surfaces))
-                    EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
-            }
-            else
-            {
-                // 关闭自主乱飞：原 Fly 概率平滑分配给 Walk 与 Emote（绝不主动抽选 Fly）。
-                if (!TryAutoWalk(surfaces))
-                    EnterEmote(PickLivelyEmote(), 1800.0 + _random.NextDouble() * 1600.0);
-            }
-        }
-        else
-        {
-            _decisionMs = RollIdleInterval(); // 继续待机一轮
-        }
+        _decisionMs = RollIdleInterval();
     }
 
-    private bool TrySitOnWindow(List<PerchSurface> surfaces)
+    private List<(PetActionState Action, int Weight)> IdleChoices(List<PerchSurface> surfaces)
     {
-        if (_availableAnimations?.Contains(PetActionState.SitDangle) != true ||
-            _perchedId is not long id || FindById(surfaces, id)?.Kind != SurfaceKind.WindowTop ||
-            _random.NextDouble() >= SitDangleChance) return false;
-        EnterSit(8000 + _random.NextDouble() * 8000);
-        return true;
+        var choices = new List<(PetActionState, int)>(10);
+        bool quiet = _lastMode == CompanionMode.Quiet;
+        bool standing = _parkingMode == ParkingMode.StandInPlace;
+        bool Has(PetActionState action) => _availableAnimations?.Contains(action) == true;
+
+        // 旧版调用没有清单，沿用基础走动、拖拽飞行和表情，不推断已安装额外图集。
+        bool legacy = _availableAnimations is null;
+        if (!quiet)
+        {
+            if (!standing && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
+                choices.Add((PetActionState.RunRight, 40));
+            if (_allowRandomFlight && (legacy || Has(PetActionState.Fly) || Has(PetActionState.DragHover)))
+                choices.Add((PetActionState.Fly, standing ? 10 : 25));
+            if (Has(PetActionState.SitDangle) && _perchedId is long id &&
+                FindById(surfaces, id)?.Kind == SurfaceKind.WindowTop)
+                choices.Add((PetActionState.SitDangle, 48));
+        }
+
+        // 两套素材都在时交替学习内容，穿插的短动作不抹掉学习记录。
+        bool read = Has(PetActionState.ReadBook);
+        bool code = Has(PetActionState.Coding);
+        bool bookFirst = quiet;
+        if (read && code)
+        {
+            if (_lastActivity == PetActionState.ReadBook) read = false;
+            else if (_lastActivity == PetActionState.Coding) code = false;
+            else if (_random.NextDouble() >= .75) bookFirst = !bookFirst;
+        }
+        if (read || code)
+            choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
+                quiet ? 36 : 20));
+        if (_yawnCooldownMs <= 0 && Has(PetActionState.Yawn))
+            choices.Add((PetActionState.Yawn, 12));
+        foreach (var gesture in Gestures)
+        {
+            if (quiet && gesture is not (PetActionState.Think or PetActionState.Review)) continue;
+            if (standing && gesture == PetActionState.Jump) continue;
+            if (legacy || Has(gesture)) choices.Add((gesture, quiet ? 18 : 8));
+        }
+        return choices;
     }
 
-    // 优先匹配陪伴模式，连续两轮不重复。只有一种素材时也允许下一轮留空。
-    private bool TryEnterActivity(double chance)
+    private static bool IsLongAction(PetActionState? action)
+        => action is PetActionState.ReadBook or PetActionState.Coding or PetActionState.SitDangle;
+
+    private int PickIdleChoice(List<(PetActionState Action, int Weight)> choices)
     {
-        if (_availableAnimations is null)
-            return false;
-        bool canRead = _availableAnimations.Contains(PetActionState.ReadBook);
-        bool canCode = _availableAnimations.Contains(PetActionState.Coding);
-        if (!canRead && !canCode)
-            return false;
-        if (_random.NextDouble() >= chance)
-            return false;
-        if (_lastActivity == PetActionState.ReadBook) canRead = false;
-        if (_lastActivity == PetActionState.Coding) canCode = false;
-        if (!canRead && !canCode)
+        // 长动作后优先短动作或散步。只有同类可选时仍可继续，手动点播不经过此处。
+        bool preferShort = IsLongAction(_lastChoice) && choices.Exists(c => !IsLongAction(c.Action));
+        int Weight((PetActionState Action, int Weight) c)
         {
-            _lastActivity = null;
-            return false;
+            if (choices.Count > 1 && c.Action == _lastChoice) return 0;
+            if (preferShort && IsLongAction(c.Action)) return 0;
+            return c.Weight;
         }
-        bool preferBook = _lastMode == CompanionMode.Quiet;
-        if (canRead && canCode && _random.NextDouble() >= .75) preferBook = !preferBook;
-        EnterActivity(canRead && (!canCode || preferBook) ? PetActionState.ReadBook : PetActionState.Coding);
-        return true;
+
+        int total = 0;
+        foreach (var choice in choices) total += Weight(choice);
+        double draw = _random.NextDouble() * total;
+        for (int i = 0; i < choices.Count; i++)
+        {
+            draw -= Weight(choices[i]);
+            if (draw < 0) return i;
+        }
+        return choices.Count - 1;
     }
 
     private void StepWalk(double dt, List<PerchSurface> surfaces)
@@ -839,7 +821,6 @@ public sealed class AutonomousPetBrain
     private void EnterEmote(PetActionState state, double durationMs)
     {
         _phase = PetBehaviorPhase.Emote;
-        _lastActivity = null;
         if (state == PetActionState.Yawn)
             _yawnCooldownMs = 90000;
         _emoteState = state;
@@ -891,7 +872,7 @@ public sealed class AutonomousPetBrain
     {
         _phase = PetBehaviorPhase.Activity;
         _activityState = state;
-        _lastActivity = state;
+        _lastActivity = _lastChoice = state;
         _activityMs = 18000;
         _vx = 0.0;
         _vy = 0.0;
@@ -1040,9 +1021,6 @@ public sealed class AutonomousPetBrain
             target = Math.Clamp(CenterX - dir * dist, minC, maxC);
         return target;
     }
-
-    private PetActionState PickLivelyEmote()
-        => LivelyEmotes[(int)(_random.NextDouble() * LivelyEmotes.Length)];
 
     /// <summary>切换停放方式时就地重新判断落点，不打断正在进行的拖拽。</summary>
     public void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled)

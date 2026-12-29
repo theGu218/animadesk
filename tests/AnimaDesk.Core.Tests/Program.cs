@@ -2132,6 +2132,60 @@ public static class Program
             }
         });
 
+        Run("原地等待到点一定选到可用动作，连续不重复，只有一种也不空等", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            foreach (bool one in new[] { false, true })
+            {
+                var b = NewBrain(new ScriptedRandom());
+                b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+                b.SetFrequency(ActivityFrequency.Energetic);
+                var options = one ? AnimSet(PetActionState.Wave) : AnimSet(PetActionState.WaitConfirm, PetActionState.Wave);
+                PetActionState? last = null;
+                for (int round = 0; round < 6; round++)
+                {
+                    BehaviorStepResult step = default;
+                    for (int i = 0; i < 80; i++) step = b.Step(100, world, CompanionMode.Lively, true, false, options);
+                    True(step.RequestedAnimation is { } a && options.Contains(a), "满 8 秒就选中已加载的动作");
+                    if (!one) True(last != step.RequestedAnimation, "不重复");
+                    last = step.RequestedAnimation;
+                    b.NotifyOneShotCompleted();
+                }
+            }
+        });
+
+        Run("读书与编程之间插入短动作，短动作不清空上次学习记录", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain(new ScriptedRandom());
+            b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var set = AnimSet(PetActionState.Think, PetActionState.ReadBook, PetActionState.Coding);
+            var selected = new List<PetActionState>();
+            for (int i = 0; i < 1200 && selected.Count < 3; i++)
+            {
+                var r = b.Step(100, world, CompanionMode.Quiet, true, false, set);
+                if (r.Phase == PetBehaviorPhase.Idle || r.RequestedAnimation is not { } a) continue;
+                selected.Add(a);
+                b.NotifyOneShotCompleted();
+            }
+            Eq(3, selected.Count, "能自主选择三轮");
+            Eq(PetActionState.ReadBook, selected[0], "先阅读");
+            Eq(PetActionState.Think, selected[1], "中间思考");
+            Eq(PetActionState.Coding, selected[2], "保留前次阅读记录");
+        });
+
+        Run("散步和飞行都无路可走时，同一轮回退到可用原地动作", () =>
+        {
+            var edge = new PerchSurface(49, SurfaceKind.WindowTop, 400, 430, 500);
+            var world = new WorldSnapshot(new[] { new ScreenRect(0, 0, 1200, 960) }, new[] { edge });
+            var b = NewBrain(new ScriptedRandom());
+            LandOn(b, edge, world, true, 415);
+            var set = AnimSet(PetActionState.Wave, PetActionState.RunLeft, PetActionState.RunRight, PetActionState.Fly);
+            BehaviorStepResult step = default;
+            for (int i = 0; i < 180; i++) step = b.Step(100, world, CompanionMode.Lively, true, true, set);
+            Eq(PetActionState.Wave, step.RequestedAnimation, "不抽不存在的动画也不重新等待");
+        });
+
         Run("原地站立能按陪伴模式选择阅读或编程，连续两次不重复", () =>
         {
             var world = MakeSingleWorld(out _, out _);
@@ -2614,7 +2668,7 @@ public static class Program
 
             bool sawSit = false, requestedDangle = false;
             int sitFrames = 0;
-            for (int i = 0; i < 15000; i++) // 约 240 秒，足够多次决策命中 45%
+            for (int i = 0; i < 15000; i++) // 约 240 秒，覆盖多次窗沿动作选择
             {
                 var r = b.Step(16, world, CompanionMode.Lively, true, allowRandomFlight: false, availableAnimations: set);
                 if (r.Phase == PetBehaviorPhase.Sit)
