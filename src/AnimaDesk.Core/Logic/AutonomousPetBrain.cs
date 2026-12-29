@@ -82,6 +82,8 @@ public sealed class AutonomousPetBrain
     private double _yawnCooldownMs;
     private const double SeatTransitionMs = 320;
     private const double SeatDepth = .18;
+    internal static double RequiredClearance(double height, IReadOnlySet<PetActionState>? animations)
+        => height * (FootRatio - (animations?.Contains(PetActionState.SitDangle) == true ? SeatDepth : 0));
     private readonly HashSet<long> _seatedEdges = new();
     private bool NeedsSeat => _perchedId is long id && _seatedEdges.Contains(id);
     private double _seatProgress;
@@ -1079,6 +1081,15 @@ public sealed class AutonomousPetBrain
         return target;
     }
 
+    // 启动时尚未收到首个 Step。恢复前先加载角色能力，避免把记住的坐姿当成空白悬停。
+    internal void RestoreParking(PetSettings settings, WorldSnapshot world, IReadOnlySet<PetActionState> animations)
+    {
+        _availableAnimations = animations;
+        _parkingMode = settings.Parking;
+        EndDrag(world, settings.WindowPerchEnabled);
+        SetFrequency(settings);
+    }
+
     /// <summary>切换停放方式时就地重新判断落点，不打断正在进行的拖拽。</summary>
     public void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled)
     {
@@ -1181,8 +1192,8 @@ public sealed class AutonomousPetBrain
                     // 对于只能坐的窗沿，统一把鞋底目标移到窗沿以下。飞入、拖放、跟随、
                     // 互动和起飞共用这个物理锚点，不会先站一帧再下沉或离开时向上弹。
                     double foot = s.TopY + _height * SeatDepth;
-                    if (_availableAnimations?.Contains(PetActionState.SitDangle) != true ||
-                        room < _height * (FootRatio - SeatDepth) || foot + _height * (1 - FootRatio) > bottom)
+                    if (room < RequiredClearance(_height, _availableAnimations) ||
+                        foot + _height * (1 - FootRatio) > bottom)
                         continue;
                     _seatedEdges.Add(s.SurfaceId);
                     list.Add(s with { TopY = foot });

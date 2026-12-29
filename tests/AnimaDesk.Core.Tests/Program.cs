@@ -1486,6 +1486,22 @@ public static class Program
             True(b.Body.PerchedSurfaceId == null && b.Body.Top >= 0, "放大后退出并留在可见区");
         });
 
+        Run("重启时就识别坐姿窗沿，站立和悬停模式都能恢复跟随", () =>
+        {
+            foreach (var parking in Enum.GetValues<ParkingMode>())
+            {
+                var edge = new PerchSurface(82, SurfaceKind.WindowTop, 400, 1000, 180);
+                var world = new WorldSnapshot([new ScreenRect(0, 0, 1920, 1000)], [edge]);
+                var set = AnimSet(PetActionState.Idle, PetActionState.SitDangle, PetActionState.Fly);
+                var b = new AutonomousPetBrain(500, 180 - 208 * .785, 192, 208);
+                b.RestoreParking(new PetSettings { Parking = parking }, world, set);
+                var step = b.Step(16, world, CompanionMode.Quiet, true, false, set);
+                Eq(82L, step.PerchedSurfaceId, "启动时绑定");
+                Eq(PetActionState.SitDangle, step.RequestedAnimation, "首帧坐姿");
+                Near(180 - 208 * .785, step.Top, .01, "恢复位置不偏移");
+            }
+        });
+
         Run("窗沿上下移动跨过站姿高度时，平滑坐下起身，不能瞬移整段裙摆高度", () =>
         {
             var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1000);

@@ -178,13 +178,7 @@ public partial class MainWindow : Window
         var rect = ReadPhysicalBounds();
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
-        _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, _settings.WindowPerchEnabled);
-        // 先恢复停放方式，避免启动时自动吸到记忆位置附近的窗沿。
-        if (_settings.Parking == ParkingMode.StandInPlace)
-            _brain.SetParkingMode(_settings.Parking, _lastWorld, _settings.WindowPerchEnabled);
-        else
-            _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
-        _brain.SetFrequency(_settings);
+        _brain.RestoreParking(_settings, _lastWorld, _slicer.AvailableAnimations);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
     }
@@ -192,8 +186,8 @@ public partial class MainWindow : Window
     private void CaptureWorld()
     {
         // 采集时先保留坐姿可能用到的窗沿，行为层按实时缩放和可用动作二次核对。
-        double depth = _slicer.AvailableAnimations.Contains(PetActionState.SitDangle) ? .18 : 0;
-        _lastWorld = _surfaceProvider.Capture(_selfHwnd, ReadPhysicalBounds().Height * (AutonomousPetBrain.FootRatio - depth));
+        double clearance = AutonomousPetBrain.RequiredClearance(ReadPhysicalBounds().Height, _slicer.AvailableAnimations);
+        _lastWorld = _surfaceProvider.Capture(_selfHwnd, clearance);
         _worldAgeMs = 0;
         _brain?.Personality.Update(_settings, DateTime.Now.Hour, Environment.TickCount64);
     }
