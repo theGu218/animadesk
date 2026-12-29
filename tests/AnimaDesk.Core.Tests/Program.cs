@@ -33,6 +33,7 @@ public static class Program
         RunPlayerUpgradeTests(jsonPath, manifest);
         RunBrainUpgradeTests();
         RunHeadPatTests(manifest);
+        RunPersonalityTests();
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -46,6 +47,61 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunPersonalityTests()
+    {
+        Run("深夜更慵懒，摸头后短暂亲近，随后自然恢复，不更改陪伴模式", () =>
+        {
+            var settings = new PetSettings();
+            var p = new CompanionPersonality();
+            p.Update(settings, 22, 100);
+            Eq(CompanionMood.Calm, p.Mood, "日间");
+            p.Update(settings, 23, 1000);
+            Eq(CompanionMood.Sleepy, p.Mood, "夜间");
+            p.Pat(1100);
+            p.Update(settings, 1, 80000);
+            Eq(CompanionMood.Content, p.Mood, "短期亲近");
+            p.Update(settings, 2, 93000);
+            Eq(CompanionMood.Sleepy, p.Mood, "自然回落");
+            Eq(CompanionMode.Lively, settings.Mode, "不改变用户模式");
+        });
+        Run("文字气泡需开启、限制频率、避免紧邻重复，安静时不主动说话", () =>
+        {
+            var s = new PetSettings();
+            var p = new CompanionPersonality();
+            True(p.TryLine(s, CompanionMoment.Pat, 0) == null, "默认不打扰");
+            s.BubblesEnabled = true;
+            var first = p.TryLine(s, CompanionMoment.Pat, 1);
+            True(first != null, "开启后可以回应");
+            True(p.TryLine(s, CompanionMoment.Pat, 119999) == null, "两分钟冷却");
+            var next = p.TryLine(s, CompanionMoment.Pat, 120001);
+            True(next != null && next != first, "下一次换句话");
+            s.Mode = CompanionMode.Quiet;
+            True(p.TryLine(s, CompanionMoment.Reading, 620001) == null, "安静时不打扰");
+            s.Mode = CompanionMode.Lively;
+            True(p.TryLine(s, CompanionMoment.Reading, 620002) != null, "有机会陪读");
+            True(p.TryLine(s, CompanionMoment.Coding, 800002) == null, "主动表达间隔至少七分钟");
+        });
+        Run("记住手动点播偏好后首次学习倾向对应动作，安静且禁飞时不会移动", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var s = new PetSettings { RememberStudy = true };
+            s.RememberSelection(PetActionState.Coding);
+            s.RememberSelection(PetActionState.Coding);
+            var b = NewBrain(new ScriptedRandom(0, 0, 0, .5, .5, .5));
+            b.Personality.Update(s, 13, 0);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            LandOn(b, floor, world, true, 800);
+            var set = AnimSet(PetActionState.ReadBook, PetActionState.Coding, PetActionState.Fly);
+            for (int i = 0; i < 40; i++)
+            {
+                var step = b.Step(100, world, CompanionMode.Quiet, true, false, set);
+                if (step.RequestedAnimation == PetActionState.Coding) return;
+                True(step.Phase == PetBehaviorPhase.Idle, "不能抢跑或选错动作");
+            }
+            throw new Exception("没有按偏好开始编程");
+        });
     }
 
     private static void RunHeadPatTests(CharacterManifest manifest)
@@ -1010,6 +1066,19 @@ public static class Program
                 True(text.Contains("\"Quiet\""), "枚举应序列化为字符串");
                 True(text.Contains('\n'), "JSON 应格式化缩进");
                 Eq(0, Directory.GetFiles(root, "*.tmp").Length, "不应残留临时文件");
+            });
+
+            Run("只保留有界点播偏好，关闭记忆时清零", () =>
+            {
+                var habits = new SettingsStore(Path.Combine(root, "habits.json"));
+                var pref = new PetSettings { RememberStudy = true, BubblesEnabled = true };
+                for (int i = 0; i < 15; i++) pref.RememberSelection(PetActionState.ReadBook);
+                pref.RememberSelection(PetActionState.Wave);
+                habits.Save(pref);
+                Eq(3, habits.Load().StudyBalance, "偏好封顶");
+                pref.RememberStudy = false;
+                habits.Save(pref);
+                True(habits.Load().StudyBalance == 0 && habits.Load().BubblesEnabled, "关闭时清除偏好并保留气泡开关");
             });
 
             Run("自定义待机秒数保存、校验上下限，旧档位继续生效", () =>

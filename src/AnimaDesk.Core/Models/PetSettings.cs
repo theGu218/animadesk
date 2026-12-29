@@ -37,6 +37,23 @@ public sealed class PetSettings
     /// <summary>是否开启 16 方向眼神跟随鼠标。</summary>
     public bool GazeFollowEnabled { get; set; } = true;
 
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool BubblesEnabled { get; set; }
+
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool RememberStudy { get; set; } = true;
+
+    // 仅保存一个偏好值，正值偏阅读，负值偏编程。没有时刻或逐条操作记录。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal int StudyBalance { get; private set; }
+
+    internal void RememberSelection(PetActionState action)
+    {
+        if (!RememberStudy) return;
+        int delta = action switch { PetActionState.ReadBook => 1, PetActionState.Coding => -1, _ => 0 };
+        StudyBalance = Math.Clamp(StudyBalance + delta, -3, 3);
+    }
+
     /// <summary>是否允许停靠在其他软件窗口上沿。</summary>
     public bool WindowPerchEnabled { get; set; } = true;
 
@@ -70,6 +87,9 @@ public sealed class PetSettings
     /// <summary>归一化并钳制越界参数，避免手改配置导致显示异常。</summary>
     public void Normalize()
     {
+        StudyBalance = RememberStudy ? Math.Clamp(StudyBalance, -3, 3) : 0;
+        if (!Enum.IsDefined(Mode))
+            Mode = CompanionMode.Lively;
         if (!Enum.IsDefined(Parking))
             Parking = ParkingMode.FreeHover;
         if (!Enum.IsDefined(Frequency))

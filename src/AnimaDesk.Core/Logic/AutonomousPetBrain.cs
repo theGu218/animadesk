@@ -88,6 +88,7 @@ public sealed class AutonomousPetBrain
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     internal bool HoldingPose { get; set; }
+    internal CompanionPersonality Personality { get; } = new();
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private PetActionState? _lastActivity;
     private PetActionState? _lastChoice;
@@ -541,14 +542,16 @@ public sealed class AutonomousPetBrain
         {
             if (_lastActivity == PetActionState.ReadBook) read = false;
             else if (_lastActivity == PetActionState.Coding) code = false;
+            else if (Personality.StudyBalance != 0)
+                bookFirst = _random.NextDouble() < .5 + .12 * Personality.StudyBalance;
             else if (_random.NextDouble() >= .75) bookFirst = !bookFirst;
         }
         if (read || code)
             choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
-                quiet ? 36 : 20));
+                (quiet ? 36 : 20) + (Personality.Mood == CompanionMood.Content ? 12 : 0)));
         if (NeedsSeat) return choices;
         if (_yawnCooldownMs <= 0 && Has(PetActionState.Yawn))
-            choices.Add((PetActionState.Yawn, 12));
+            choices.Add((PetActionState.Yawn, Personality.Mood == CompanionMood.Sleepy ? 28 : 12));
         foreach (var gesture in Gestures)
         {
             if (quiet && gesture is not (PetActionState.Think or PetActionState.Review)) continue;
