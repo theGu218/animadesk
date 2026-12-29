@@ -71,6 +71,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<ParkingMode, MenuItem> _parkingModes = new();
     private readonly MenuItem _menuFly = new() { Header = "展翅飞去别处" };
     private SettingsWindow? _panel;
+    private CompanionBubble? _bubble;
     private bool _saveFailed;
     private readonly MenuItem _menuScaleSmall;
     private readonly MenuItem _menuScaleMedium;
@@ -194,6 +195,7 @@ public partial class MainWindow : Window
         double depth = _slicer.AvailableAnimations.Contains(PetActionState.SitDangle) ? .18 : 0;
         _lastWorld = _surfaceProvider.Capture(_selfHwnd, ReadPhysicalBounds().Height * (AutonomousPetBrain.FootRatio - depth));
         _worldAgeMs = 0;
+        _brain?.Personality.Update(_settings, DateTime.Now.Hour, Environment.TickCount64);
     }
 
     private ScreenRect ReadPhysicalBounds()
@@ -230,6 +232,7 @@ public partial class MainWindow : Window
         {
             _tickTimer.Stop();
             _stopwatch.Stop();
+            _bubble?.Hide();
             ResetIdleEffects();
             _motionFeel.Reset();
             ApplyMotionTransform(new MotionTransform(0, 0, 1, 1, 0));
@@ -321,6 +324,10 @@ public partial class MainWindow : Window
         if (step.RequestedAnimation.HasValue)
         {
             _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
+            if (step.Phase == PetBehaviorPhase.Activity)
+                Speak(_player.CurrentState == PetActionState.ReadBook ? CompanionMoment.Reading : CompanionMoment.Coding);
+            else if (step is { Phase: PetBehaviorPhase.Emote, RequestedAnimation: PetActionState.Yawn })
+                Speak(CompanionMoment.Yawn);
         }
 
         var frameToRender = _player.CurrentFrameRef;
@@ -366,6 +373,23 @@ public partial class MainWindow : Window
         ApplyMotionTransform(motion);
 
         RenderFrame(frameToRender);
+        if (_bubble?.IsVisible == true)
+        {
+            if (step.Phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fly or PetBehaviorPhase.Fall
+                or PetBehaviorPhase.Sleep or PetBehaviorPhase.WingCatch)
+                _bubble.Hide();
+            else
+                _bubble.Follow(ReadPhysicalBounds(), _selfHwnd, Opacity, Environment.TickCount64);
+        }
+    }
+
+    private void Speak(CompanionMoment moment)
+    {
+        if (!IsVisible || _brain is null) return;
+        long now = Environment.TickCount64;
+        if (_brain.Personality.TryLine(_settings, moment, now) is not { } line) return;
+        _bubble ??= new CompanionBubble();
+        _bubble.Present(line, now);
     }
 
     private void ApplyMotionTransform(MotionTransform xf)
@@ -575,6 +599,8 @@ public partial class MainWindow : Window
 
             if (wasHeadPat && _brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
             {
+                _brain.Personality.Pat(Environment.TickCount64);
+                Speak(CompanionMoment.Pat);
                 // 刚切入或即将合书时也保留学习进度。没有剩余安全姿势时只做轻微回弹。
                 if (_player.RequestHeadPat() || _brain.Phase == PetBehaviorPhase.Activity)
                     return;
@@ -789,6 +815,12 @@ public partial class MainWindow : Window
             }
             _motionFeel.TriggerPatBounce();
             PlayInteraction(state);
+            if (_brain?.Phase == PetBehaviorPhase.Activity && state is PetActionState.ReadBook or PetActionState.Coding)
+            {
+                int before = _settings.StudyBalance;
+                _settings.RememberSelection(state);
+                if (_settings.StudyBalance != before) SaveSettingsSafe();
+            }
         };
         return item;
     }
@@ -834,6 +866,20 @@ public partial class MainWindow : Window
         panel.Flight.Click += (_, _) => SetRandomFlight(panel.Flight.IsChecked == true);
         panel.Gaze.Click += (_, _) => SetGazeFollow(panel.Gaze.IsChecked == true);
         panel.Through.Click += (_, _) => SetClickThrough(panel.Through.IsChecked == true);
+        panel.Bubbles.Click += (_, _) =>
+        {
+            _settings.BubblesEnabled = panel.Bubbles.IsChecked == true;
+            if (!_settings.BubblesEnabled) _bubble?.Hide();
+            SaveSettingsSafe();
+            SyncMenus();
+        };
+        panel.Remember.Click += (_, _) =>
+        {
+            _settings.RememberStudy = panel.Remember.IsChecked == true;
+            _settings.Normalize();
+            SaveSettingsSafe();
+            SyncMenus();
+        };
         panel.ScaleChanged += ChangeScaleAndSave;
         panel.FrequencyChanged += SetFrequency;
         panel.ResetPage.Click += (_, _) => ResetSettingsPage(panel.GeneralTab.IsChecked == true);
@@ -847,6 +893,9 @@ public partial class MainWindow : Window
         if (general)
         {
             _settings.GazeFollowEnabled = defaults.GazeFollowEnabled;
+            _settings.BubblesEnabled = defaults.BubblesEnabled;
+            _settings.RememberStudy = defaults.RememberStudy;
+            _bubble?.Hide();
             _settings.ClickThroughEnabled = defaults.ClickThroughEnabled;
             Win32WindowHelper.SetClickThrough(this, _settings.ClickThroughEnabled);
             if (_settings.Scale != defaults.Scale)
@@ -1101,6 +1150,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _bubble?.Close();
             _panel?.Close();
             _trayService.Dispose();
         }

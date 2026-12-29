@@ -161,7 +161,35 @@ internal static class Program
             Check(Math.Abs(store.Load().Scale - 1.35) < .001, "大小即时应用");
             Click("Gaze");
             Check(!store.Load().GazeFollowEnabled, "眼神保存");
+            Check(Find<CheckBox>("Remember").IsChecked == true && Find<CheckBox>("Bubbles").IsChecked == false,
+                "记住点播，气泡默认关闭");
+            Click("Bubbles");
             Preview(panel, "general");
+            pet.Show();
+            Flush();
+            var actions = context.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "互动小动作");
+            actions.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "捧书看书")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Invoke("OnTick", pet, EventArgs.Empty);
+            player.Advance(1040);
+            typeof(MainWindow).GetField("_pointerDownOnHead", nonPublic)!.SetValue(pet, true);
+            Invoke("EndPointerInteraction", true);
+            Flush();
+            var bubble = app.Windows.OfType<Window>().Single(w => w != panel && w != pet);
+            Check(bubble.IsVisible && !bubble.ShowActivated && !bubble.IsHitTestVisible && !bubble.ShowInTaskbar,
+                "气泡不抢焦点和鼠标");
+            Preview(bubble, "reply");
+            Click("Bubbles");
+            Check(!bubble.IsVisible, "关闭立即生效");
+            pet.Hide();
+            int Preference()
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(store.FilePath));
+                return json.RootElement.GetProperty("StudyBalance").GetInt32();
+            }
+            Check(Preference() == 1, "只记住手动点播");
+            Click("Remember");
+            Check(Preference() == 0, "关闭清除学习偏好");
             trayMenu.Items.OfType<Forms.ToolStripMenuItem>().Single(i => i.Text!.StartsWith("鼠标穿透")).PerformClick();
             Check(!cfg.ClickThroughEnabled && Find<CheckBox>("Through").IsChecked == false, "托盘恢复穿透");
             Click("ResetPage");
@@ -169,7 +197,7 @@ internal static class Program
             panel.Close();
             open.PerformClick();
             Flush();
-            Check(app.Windows.Count == 2 && app.Windows.OfType<Window>().Any(w => w != panel && w != pet), "关闭后可以重开");
+            Check(app.Windows.OfType<Window>().Count(w => w != panel && w != pet && w.IsVisible) == 1, "关闭后可以重开");
             Console.WriteLine("设置中心独立窗口、菜单同步、输入校验、行为偏好、穿透恢复、分页重置通过");
         }
         finally

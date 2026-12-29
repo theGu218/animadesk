@@ -110,6 +110,8 @@ internal partial class SettingsWindow : Window
             Percent.Text = $"{s.Scale:P0}";
             Gaze.IsChecked = s.GazeFollowEnabled;
             Through.IsChecked = s.ClickThroughEnabled;
+            Bubbles.IsChecked = s.BubblesEnabled;
+            Remember.IsChecked = s.RememberStudy;
             UpdateSummary();
             SaveHint.Text = saveFailed ? "本次修改只在当前生效，未能写入设置文件。" : "修改后自动保存";
             SaveHint.Foreground = saveFailed ? System.Windows.Media.Brushes.Firebrick : Summary.Foreground;
