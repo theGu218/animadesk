@@ -61,24 +61,11 @@ internal sealed partial class PoseRenderer
     }
 
     // 父节点固定在躯干上，向翼尖和尾尖逐渐增加转动权重。仅重绘各自的包围盒。
-    private void DrawAppendages(double wing, double tail)
+    private void DrawAppendages(double wing, double bend, double tail)
     {
         Array.Copy(_joints, _parent, _joints.Length);
-        double angle = wing * Math.PI / 180;
-        for (int y = 176; y <= 320; y += Grid)
-        for (int x = 24; x <= 360; x += Grid)
-        {
-            bool left = x < 190;
-            double pivot = left ? 112 : 265;
-            double influence = left ? Ease(x, 102, 58) : Ease(x, 291, 326);
-            double a = angle * (left ? -1 : 1) * influence;
-            double u = x - pivot, v = y - 259;
-            var root = _parent[y / Grid, x / Grid];
-            _joints[y / Grid, x / Grid] = (root.X + u * (Math.Cos(a) - 1) - v * Math.Sin(a),
-                root.Y + u * Math.Sin(a) + v * (Math.Cos(a) - 1));
-        }
-        Sample(_wingLayer, 24, 152, 176, 320, true);
-        Sample(_wingLayer, 232, 360, 176, 320, true);
+        BindWing(true, wing, bend);
+        BindWing(false, wing, bend);
 
         for (int y = 240; y <= 408; y += Grid)
         for (int x = 208; x <= 368; x += Grid)
@@ -190,7 +177,7 @@ internal sealed partial class PoseRenderer
         if (_front == null) Bind(original, halfEyes);
         if (!SetPose(_front!, closedEyes)) return original;
         double t = pose.Seconds, weight = pose.Strength;
-        double tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, tail = 0, arms = 0, lag = 0;
+        double tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, tail = 0, arms = 0, lag = 0;
         switch (pose.Kind)
         {
             case DailyGesture.TailPeek:
@@ -204,10 +191,9 @@ internal sealed partial class PoseRenderer
                 wing = -5 * lag;
                 break;
             case DailyGesture.WingStretch:
-                // 准备、两次振翅、松肩。振幅逐次减小。
-                double spread = Pulse(t - .22, .54, 1.38, .68);
-                wing = -6 * Pulse(t, .20, .25, .23) + spread * (27 + 9 * Math.Cos((t - .76) * 8.8))
-                    - 3 * Pulse(t - 2.13, .14, .15, .25);
+                // 翼尖比肩关节晚 80 毫秒，连点收势时两段共用动作权重。
+                wing = .74 * StretchAngle(t);
+                bend = .58 * StretchAngle(t - .08);
                 arms = Pulse(t - .19, .64, 1.29, .78);
                 nod = 5 * Pulse(t, .22, .24, .25) - 9 * arms;
                 eyes = Pulse(t - .27, .20, 1.17, .23);
@@ -263,7 +249,7 @@ internal sealed partial class PoseRenderer
             _texture[i] = Blend(_pose[src], expression, (int)(256 * mask));
         }
         Sample(_texture, 0, W, 0, H, false);
-        DrawAppendages(wing * weight, tail * weight);
+        DrawAppendages(wing * weight, bend * weight, tail * weight);
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;
     }

@@ -506,7 +506,6 @@ internal static partial class Program
             Invoke("RenderFrame", new SpriteFrameRef(null, 0, 0));
             var front = (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
             CheckLayers(poses, front);
-            var drawTime = System.Diagnostics.Stopwatch.StartNew();
             var firstPose = new uint[384 * 416];
             var startTurn = new uint[firstPose.Length];
             new FormatConvertedBitmap(front, PixelFormats.Pbgra32, null, 0).CopyPixels(firstPose, 384 * 4, 0);
@@ -517,6 +516,8 @@ internal static partial class Program
                 Invoke("RenderFrame", new SpriteFrameRef(null, row, column));
                 return (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
             }
+            CheckWingMotion(poses, front, Cell(0, 1), Cell(0, 2));
+            var drawTime = System.Diagnostics.Stopwatch.StartNew();
             using (var dc = sheet.RenderOpen())
             {
                 int row = 0;

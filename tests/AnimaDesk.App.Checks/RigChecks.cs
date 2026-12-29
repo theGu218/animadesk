@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -19,6 +20,55 @@ internal static partial class Program
 
     private static BitmapSource LayerImage(uint[] pixels) =>
         BitmapSource.Create(Width, Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Width * 4);
+
+    private static void CheckWingMotion(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    {
+        var daily = poses.GetType().GetMethod("Daily", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var poseType = daily.GetParameters()[3].ParameterType;
+        var stretch = Enum.Parse(poseType.GetProperty("Kind")!.PropertyType, "WingStretch");
+        BitmapSource Render(double seconds, double weight = 1)
+        {
+            var pose = Activator.CreateInstance(poseType, stretch, seconds, weight);
+            return (BitmapSource)daily.Invoke(poses, [front, half, closed, pose])!;
+        }
+        var rest = ReadLayer(front);
+        Check(ReadLayer(Render(0)).SequenceEqual(rest), "展开前还原站姿");
+        Check(ReadLayer(Render(.76, 0)).SequenceEqual(rest), "动作取消后不残留翼尖摆动");
+        Check(ReadLayer(Render(2.62)).SequenceEqual(rest), "收拢后还原站姿");
+        var peak = ReadLayer(Render(.76));
+        int exposedLeft = 0, exposedRight = 0;
+        for (int y = 216; y < 264; y++)
+        for (int x = 0; x < 70; x++)
+        {
+            if (peak[y * Width + x] >= 0x80000000) exposedLeft++;
+            if (peak[y * Width + Width - 1 - x] >= 0x80000000) exposedRight++;
+        }
+        Console.WriteLine($"最高点头发外侧翼膜面积 {exposedLeft}/{exposedRight}");
+        Check(Math.Min(exposedLeft, exposedRight) * 2 >= Math.Max(exposedLeft, exposedRight) &&
+            Math.Min(exposedLeft, exposedRight) > 110, "展翅时两侧翼膜应露出，不能有一侧缩进头发");
+        var follow = ReadLayer(Render(2.54));
+        int left = 0, right = 0;
+        for (int i = 0; i < rest.Length; i++)
+        {
+            if (follow[i] == rest[i]) continue;
+            int x = i % Width, y = i / Width;
+            if (y is < 205 or > 302 || x is > 98 and < 291)
+                throw new InvalidOperationException($"翼尖收势时身体或翼根仍在移动 {x},{y}");
+            if (x < 98) left++; else right++;
+        }
+        Check(left > 10 && right > 10, $"翼尖应在翼根停稳后跟随，左右变化像素为 {left}/{right}");
+        Console.WriteLine($"双翼收势通过，翼尖变化像素 {left}/{right}，其余部位静止");
+        if (!Environment.GetCommandLineArgs().Contains("--preview")) return;
+        System.Collections.Generic.List<BitmapSource>[] clips = [new(), new(), new()];
+        for (int i = 0; i <= 53; i++)
+        {
+            var frame = Render(Math.Min(i * .05, 2.62)).Clone();
+            clips[0].Add(frame);
+            clips[1].Add(new CroppedBitmap(frame, new Int32Rect(26, 190, 120, 130)));
+            clips[2].Add(new CroppedBitmap(frame, new Int32Rect(235, 190, 120, 130)));
+        }
+        ExportPreview(clips, ["舒展双翼", "画面左翼 · 局部", "画面右翼 · 局部"], 62, "rig-wings.gif");
+    }
 
     private static void CheckLayers(object poses, BitmapSource original)
     {
