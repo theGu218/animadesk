@@ -168,16 +168,17 @@ internal sealed partial class PoseRenderer
         if (_front == null) Bind(original, halfEyes);
         if (!SetPose(_front!, closedEyes)) return original;
         double t = pose.Seconds, weight = pose.Strength;
-        double tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, arms = 0, lag = 0;
+        double gaze = 0, tilt = 0, turn = 0, nod = 0, eyes = 0, wing = 0, bend = 0, arms = 0, lag = 0;
         switch (pose.Kind)
         {
             case DailyGesture.TailPeek:
                 // 尾巴先松开，视线稍后追过去。
+                gaze = Pulse(t - .11, .17, 1.85, .37);
                 turn = Pulse(t - .25, .55, 1.65, .65);
                 tilt = turn * .145;
                 nod = Pulse(t - .38, .46, 1.55, .54) * 10;
                 lag = Pulse(t - .47, .42, 1.72, .62);
-                eyes = Pulse(t - 2.12, .085, .12, .12);
+                eyes = Pulse(t - 2.12, .085, .12, .12) + Pulse(t - 2.40, .075, .1, .14);
                 wing = -5 * lag;
                 break;
             case DailyGesture.WingStretch:
@@ -225,17 +226,7 @@ internal sealed partial class PoseRenderer
             _joints[y / Grid, x / Grid] = (dx, dy);
         }
 
-        for (int y = 170; y < 215; y++)
-        for (int x = 126; x < 242; x++)
-        {
-            int i = y * W + x;
-            double mask = Ease(y, 173, 182) * Ease(y, 210, 201) * Ease(x, 129, 139) * Ease(x, 237, 228);
-            double iris = Zone(x, y, x < 186 ? 158 : 214, 192, 17, 14) * side;
-            int src = i - (int)Math.Round(3 * iris) - W * (int)Math.Round(2 * iris);
-            double lid = eyes * weight;
-            uint expression = lid > .69 ? _eyes[i] : lid > .21 ? _halfEyes[i] : _pose[src];
-            _texture[i] = Blend(_pose[src], expression, (int)(256 * mask));
-        }
+        Expression(eyes * weight, 3 * gaze * weight, 2 * gaze * weight);
         Sample(_texture, 0, W, 0, H, false);
         DrawAppendages(wing * weight, bend * weight, TailPose.For(pose));
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);

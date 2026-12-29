@@ -508,6 +508,15 @@ public partial class MainWindow : Window
                     _player.CurrentFrameIndex, _player.FrameProgress);
             return;
         }
+        if (HasDragonRig && _player.CurrentState == PetActionState.Blink)
+        {
+            _poses ??= new PoseRenderer();
+            _lastRenderedFrame = null;
+            SpriteImage.Source = _poses.Blink(_slicer.GetFrame(new GridCoord(0, 0)),
+                _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)),
+                _player.CurrentFrameIndex, _player.FrameProgress);
+            return;
+        }
         if (_lastRenderedFrame == frameRef)
             return;
         _lastRenderedFrame = frameRef;

@@ -35,6 +35,44 @@ internal static partial class Program
         };
     }
 
+    private static void CheckExpression(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
+    {
+        var render = Gesture(poses, front, half, closed, "TailPeek");
+        var rest = ReadLayer(front);
+        var early = ReadLayer(render(.22));
+        var changed = Enumerable.Range(0, Width * 235).Where(i => early[i] != rest[i]).ToArray();
+        Check(changed.Length > 100 && changed.All(i => i % Width is >= 128 and <= 239 && i / Width is >= 170 and <= 211),
+            "眼神应早于转头且不带动头发");
+        // 在脸部局部坐标检查两次闭眼，避免把转头的位移计入眼皮。
+        var texture = Field<uint[]>(poses, "_texture");
+        var lashes = new System.Collections.Generic.List<int>();
+        for (int ms = 2080; ms <= 2680; ms += 10)
+        {
+            render(ms / 1000.0);
+            lashes.Add(Enumerable.Range(176, 29).MinBy(y => texture[y * Width + 158] & 255));
+        }
+        int peaks = lashes.Zip(lashes.Skip(1)).Count(pair => pair.First < 196 && pair.Second >= 196);
+        Check(peaks == 2 && lashes.Distinct().Count() >= 12, "连眨两次，睫毛连续移动");
+        Console.WriteLine($"连眨 {peaks} 次，睫毛高度共 {lashes.Distinct().Count()} 档");
+        var blink = poses.GetType().GetMethod("Blink", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        uint[] Idle(int index, double phase) =>
+            ReadLayer((BitmapSource)blink.Invoke(poses, [front, half, closed, index, phase])!);
+        Check(Idle(0, 0).SequenceEqual(rest) && Idle(2, 1).SequenceEqual(rest), "待机眨眼还原站姿");
+        Check(Idle(0, 1).SequenceEqual(Idle(1, 0)) && Idle(1, 1).SequenceEqual(Idle(2, 0)), "眼皮跨格连续");
+        Check(Idle(1, .4)[200 * Width + 158] == ReadLayer(closed)[200 * Width + 158], "闭合使用原画");
+        if (!Environment.GetCommandLineArgs().Contains("--preview")) return;
+        System.Collections.Generic.List<BitmapSource>[] clips = [new(), new(), new()];
+        for (int i = 0; i <= 59; i++)
+        {
+            var full = render(i * .05).Clone();
+            clips[0].Add(full);
+            var face = new Int32Rect(119, 98, 144, 156);
+            clips[1].Add(new CroppedBitmap(full, face));
+            clips[2].Add(new CroppedBitmap(render(2.08 + i * .01).Clone(), face));
+        }
+        ExportPreview(clips, ["视线先行", "转头 · 原速", "连眨 · 五倍慢放"], 68, "rig-eyes.gif");
+    }
+
     private static void CheckTailMotion(object poses, BitmapSource front, BitmapSource half, BitmapSource closed)
     {
         var render = Gesture(poses, front, half, closed, "TailPeek");
