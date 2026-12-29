@@ -28,7 +28,7 @@ public sealed class AutonomousPetBrain
     private const double CrossHeightMax = 160.0;   // 跨屏相邻地面允许的最大高度差
     private const double FallCrossTolerance = 14.0;// 下落穿越平台顶面的上一帧容差
     private const double MinFlyDistance = 220.0;   // 主动飞行落点的最小距离
-    private const double FlySpeed = 420.0;         // 飞行平均水平速度（用于估算时长）
+    private const double FlySpeed = 420.0;         // 飞行平均速度（用于估算时长）
     private const double WalkAccelMs = 200.0;      // 起步柔和加速时长（35% 速升到 100% 速）
     private const double WalkDecelMs = 180.0;      // 距目标最后柔和减速时长
     private const double WalkStartSpeedRatio = 0.35; // 起步初始速度比例
@@ -82,10 +82,8 @@ public sealed class AutonomousPetBrain
     private double _flyTargetX;
     private double _flyStartX;
     private double _flyStartFootY;
-    private double _flyTargetFootY;
     private double _flyMs;
     private double _flyDuration;
-    private double _flyArc;
 
     // 上一帧停靠平台的位置（用于检测窗口平移并跟随）
     private double _prevPerchLeft;
@@ -358,15 +356,16 @@ public sealed class AutonomousPetBrain
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
         PetActionState? desired = _phase switch
         {
+            PetBehaviorPhase.Idle when _parked && _availableAnimations?.Contains(PetActionState.Fly) == true
+                => PetActionState.Fly,
             PetBehaviorPhase.Idle => PetActionState.Idle,
             PetBehaviorPhase.Walk => _walkDir >= 0 ? PetActionState.RunRight : PetActionState.RunLeft,
             PetBehaviorPhase.Emote => _emoteState,
             // 有专属飞行图就播真飞行，否则平滑回退 DragHover（没图不空播）。
-            PetBehaviorPhase.Fly or PetBehaviorPhase.WingCatch =>
+            PetBehaviorPhase.Fly or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Dragged =>
                 _availableAnimations is not null && _availableAnimations.Contains(PetActionState.Fly)
                     ? PetActionState.Fly
                     : PetActionState.DragHover,
-            PetBehaviorPhase.Dragged => PetActionState.DragHover,
             PetBehaviorPhase.Sleep => PetActionState.Sleep,
             PetBehaviorPhase.Sit => PetActionState.SitDangle,
             PetBehaviorPhase.Activity => _activityState,
@@ -603,7 +602,6 @@ public sealed class AutonomousPetBrain
         if (FindById(surfaces, _flyTarget.SurfaceId) is PerchSurface target)
         {
             _flyTargetX = ClampCenter(_flyTargetX + target.Left - _flyTarget.Left, target);
-            _flyTargetFootY = target.TopY;
             _flyTarget = target;
         }
         else
@@ -615,7 +613,8 @@ public sealed class AutonomousPetBrain
         double t = Math.Clamp(_flyMs / _flyDuration, 0.0, 1.0);
         double e = SmoothStep(t);
         double cx = Lerp(_flyStartX, _flyTargetX, e);
-        double footY = Lerp(_flyStartFootY, _flyTargetFootY, e) - _flyArc * Math.Sin(Math.PI * t);
+        // 位移只做平滑插值。轻微起伏交给 MotionFeelEngine，避免看起来在反复跳跃。
+        double footY = Lerp(_flyStartFootY, _flyTarget.TopY, e);
 
         // 限制不飞出总工作区顶边。
         double minFoot = _minY + _height * FootRatio;
@@ -746,10 +745,9 @@ public sealed class AutonomousPetBrain
         _flyTargetX = targetX;
         _flyStartX = CenterX;
         _flyStartFootY = FootY;
-        _flyTargetFootY = target.TopY;
-        double dist = Math.Abs(targetX - _flyStartX);
+        double dx = targetX - _flyStartX, dy = target.TopY - _flyStartFootY;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
         _flyDuration = Math.Clamp(dist / FlySpeed * 1000.0, 700.0, 2400.0);
-        _flyArc = 45.0 + _random.NextDouble() * 40.0; // 中段向上轻抬 45~85px
         _flyMs = 0.0;
         _perchedId = null;
         _vx = 0.0;

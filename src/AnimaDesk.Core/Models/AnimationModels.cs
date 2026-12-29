@@ -26,7 +26,9 @@ public enum PetActionState
     /// <summary>捧书安静看书。</summary>
     ReadBook,
     /// <summary>敲代码陪伴学习/工作。</summary>
-    Coding
+    Coding,
+    /// <summary>飞行时覆盖眼部的透明眨眼层，独立于双翼循环。</summary>
+    FlyBlink
 }
 
 /// <summary>

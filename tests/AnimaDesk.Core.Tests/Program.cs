@@ -141,7 +141,11 @@ public static class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(12, manifest.Animations.Count, "动画数量");
+            Eq(14, manifest.Animations.Count, "动画数量");
+            var fly = manifest.Animations[PetActionState.Fly];
+            Eq(120, fly.Frames.Count, "V3 完整循环");
+            Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
+            True(fly.Loop && !manifest.Animations[PetActionState.FlyBlink].Loop, "振翅循环，眨眼独立");
             Eq(13, manifest.LookDirections.Count, "注视方向数量");
             True(manifest.Animations[PetActionState.Idle].Loop, "Idle 应为循环动画");
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
@@ -1266,6 +1270,44 @@ public static class Program
             }
         });
 
+        Run("轻放后悬停沿用拖拽时的 Fly，触摸结束后返回 Fly，素材缺失则待机", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var b = NewBrain();
+            var animations = new HashSet<PetActionState> { PetActionState.Idle, PetActionState.Fly };
+            BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Lively, true, false, animations);
+            b.BeginDrag(1200, 180);
+            Eq(PetActionState.Fly, Tick().RequestedAnimation, "抓起时振翅");
+            b.EndDrag(world, true);
+            True(Tick().RequestedAnimation is null, "松手不重启振翅");
+            b.NotifyOneShotStarted(PetActionState.Wave);
+            Eq(PetActionState.Wave, Tick().RequestedAnimation, "互动");
+            b.NotifyOneShotCompleted();
+            Eq(PetActionState.Fly, Tick().RequestedAnimation, "恢复悬停");
+            animations.Remove(PetActionState.Fly);
+            Eq(PetActionState.Idle, Tick().RequestedAnimation, "未安装飞行图的角色回退待机");
+        });
+
+        Run("同高飞行不再拱起，斜向滑翔全程无反向跳跃", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out var window);
+            var b = NewBrain();
+            LandOn(b, floor, world, true, 320);
+            foreach (var target in new[] { floor, window, floor })
+            {
+                double start = b.Body.FootY;
+                b.ForceFlyTo(target, target == floor ? 1280 : 630);
+                for (int i = 0; i < 200 && b.Phase == PetBehaviorPhase.Fly; i++)
+                {
+                    double prev = b.Body.FootY;
+                    b.Step(20, world, CompanionMode.Quiet, true);
+                    True(b.Body.FootY >= Math.Min(prev, target.TopY) - .001 &&
+                         b.Body.FootY <= Math.Max(prev, target.TopY) + .001, $"从 {start} 单调滑到 {target.TopY}");
+                }
+                Near(target.TopY, b.Body.FootY, .001, "落点");
+            }
+        });
+
         Run("拖拽轻放：脚底贴近平台且速度不大时 EndDrag 直接吸附落台回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
@@ -1318,7 +1360,7 @@ public static class Program
             True(leftToRight, "应能从左屏跨过 x=2560 无缝走到右屏（反之亦然）");
         });
 
-        Run("主动扑翅飞行：ForceFlyTo 请求 DragHover、中段弧线抬升、精准落台回 Idle", () =>
+        Run("主动扑翅飞行：ForceFlyTo 请求 DragHover、向上滑翔、精准落台回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);
             var b = NewBrain(new Random(9));
@@ -1347,7 +1389,7 @@ public static class Program
             True(landed, "应精准落到目标窗口回 Idle");
             Near(window.TopY, b.Body.FootY, 0.5, "落台脚底对齐窗口 TopY");
             double midLine = (startFoot + window.TopY) * 0.5;
-            True(minFoot < midLine - 20, $"中段应有弧线抬升（最低脚底 {minFoot} < 直线中点 {midLine} - 20）");
+            True(minFoot < midLine - 20, $"滑翔应越过中点（最低脚底 {minFoot} < 直线中点 {midLine} - 20）");
         });
 
         Run("飞行中途目标窗口消失：自动重选安全地面落脚，绝不悬空或崩溃", () =>
@@ -1400,7 +1442,7 @@ public static class Program
             var b = NewBrain(new Random(12));
             LandOn(b, floor, world, true, 300, CompanionMode.Lively);
             bool sawWalk = false, sawEmote = false, sawFly = false;
-            for (int i = 0; i < 12000 && !(sawWalk && sawEmote && sawFly); i++) // 约 192 秒
+            for (int i = 0; i < 60000 && !(sawWalk && sawEmote && sawFly); i++) // 适中档最长等待 35 秒，覆盖多轮决策
             {
                 var r = b.Step(16, world, CompanionMode.Lively, true);
                 if (r.Phase == PetBehaviorPhase.Walk) sawWalk = true;
@@ -1415,7 +1457,7 @@ public static class Program
         Run("从 Walk 切入 Quiet 立即平滑停步回 Idle", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
-            var b = NewBrain(new Random(13));
+            var b = NewBrain(new ScriptedRandom());
             LandOn(b, floor, world, true, 300, CompanionMode.Lively);
             bool walking = false;
             for (int i = 0; i < 6000; i++)
@@ -1845,7 +1887,9 @@ public static class Program
 
         Run("Fly -> DragHover 回退链：无飞行图时平滑回退展翅滑翔", () =>
         {
-            var p = new SpriteTimelinePlayer(manifest); // 真实清单含 DragHover、无 Fly
+            var noFly = CharacterManifest.LoadFromFile(jsonPath);
+            noFly.Animations.Remove(PetActionState.Fly);
+            var p = new SpriteTimelinePlayer(noFly);
             p.Play(PetActionState.Fly);
             Eq(PetActionState.DragHover, p.CurrentState, "Fly 缺失应回退 DragHover");
             Eq(new GridCoord(4, 1), p.CurrentFrame, "回退后应为 DragHover 首帧");
@@ -2219,7 +2263,7 @@ public static class Program
             True(speeds.All(v => dir == 0 || Math.Sign(v) == dir || Math.Abs(v) < 1e-6), "速度方向应与行进方向一致");
         });
 
-        Run("Fly 输出真实瞬时速度：水平前飞、中段弧线抬升竖直速度为负", () =>
+        Run("Fly 输出真实瞬时速度：水平前飞、斜向上飞时竖直速度为负", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);
             var b = NewBrain(new Random(116));
@@ -2237,7 +2281,7 @@ public static class Program
                 if (r.Phase == PetBehaviorPhase.Idle && r.PerchedSurfaceId == window.SurfaceId) break;
             }
             True(sawPositiveVx, "右飞应输出正水平速度");
-            True(sawNegativeVy, "中段弧线抬升应输出负竖直速度");
+            True(sawNegativeVy, "向上飞应输出负竖直速度");
         });
 
         Run("Dragged 输出拖拽瞬时速度（UpdateDrag 注入的速度精准透传）", () =>

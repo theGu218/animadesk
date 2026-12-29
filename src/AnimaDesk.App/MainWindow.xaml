@@ -32,5 +32,12 @@
                 </TransformGroup>
             </Image.RenderTransform>
         </Image>
+        <Image x:Name="FlightEyes" IsHitTestVisible="False"
+               Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+               HorizontalAlignment="Center" VerticalAlignment="Bottom"
+               Width="{Binding Width, ElementName=SpriteImage}"
+               Height="{Binding Height, ElementName=SpriteImage}"
+               RenderTransformOrigin="0.5,0.965"
+               RenderTransform="{Binding RenderTransform, ElementName=SpriteImage}" />
     </Grid>
 </Window>

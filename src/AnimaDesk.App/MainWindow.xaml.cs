@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private readonly SettingsStore _settingsStore;
     private readonly SpritesheetSlicer _slicer;
     private readonly SpriteTimelinePlayer _player;
+    private readonly SpriteTimelinePlayer _flightEyes;
     private readonly GazeTracker _gazeTracker;
     private readonly IdleBlinkController _blinkController = new();
     private readonly MotionFeelEngine _motionFeel = new();
@@ -104,6 +105,7 @@ public partial class MainWindow : Window
 
         _slicer = new SpritesheetSlicer(spritesheetPath, _manifest);
         _player = new SpriteTimelinePlayer(_manifest);
+        _flightEyes = new SpriteTimelinePlayer(_manifest);
         _player.OneShotCompleted += state =>
         {
             if (state != PetActionState.Blink)
@@ -303,14 +305,11 @@ public partial class MainWindow : Window
         {
             _player.Play(PetActionState.Idle);
         }
-        else if (step.Phase is PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly &&
+        else if (step.Phase is PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly or PetBehaviorPhase.Dragged &&
                  _player.CurrentState is not (PetActionState.Fly or PetActionState.DragHover))
         {
-            _player.Play(PetActionState.Fly);
-        }
-        else if (step.Phase == PetBehaviorPhase.Dragged && _player.CurrentState != PetActionState.DragHover)
-        {
-            _player.Play(PetActionState.DragHover);
+            _player.Play(_slicer.AvailableAnimations.Contains(PetActionState.Fly)
+                ? PetActionState.Fly : PetActionState.DragHover);
         }
 
         _player.Advance(deltaMs);
@@ -329,16 +328,30 @@ public partial class MainWindow : Window
             _gazeTracker.Reset();
         }
 
-        // 眨眼动画期间也要推进连眨间隔，注视时不抢占视线帧。
-        if (step.AllowBlink && !isLooking && _blinkController.Tick(deltaMs, idle) &&
-            _manifest.Animations.ContainsKey(PetActionState.Blink))
+        // 飞行时只叠加眼部，振翅时间轴不重置，离开飞行状态立即撤掉覆盖层。
+        bool flying = _player.CurrentState == PetActionState.Fly;
+        if (flying && _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
         {
-            _player.Play(PetActionState.Blink);
-            frameToRender = _player.CurrentFrameRef;
+            if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);
+            if (_blinkController.Tick(deltaMs, !_flightEyes.IsPlayingOneShot))
+                _flightEyes.Play(PetActionState.FlyBlink);
+            FlightEyes.Source = _flightEyes.IsPlayingOneShot ? _slicer.GetFrame(_flightEyes.CurrentFrameRef) : null;
+        }
+        else
+        {
+            if (_flightEyes.IsPlayingOneShot) _flightEyes.Play(PetActionState.Idle);
+            FlightEyes.Source = null;
+            if (step.AllowBlink && !isLooking && _blinkController.Tick(deltaMs, idle) &&
+                _slicer.AvailableAnimations.Contains(PetActionState.Blink))
+            {
+                _player.Play(PetActionState.Blink);
+                frameToRender = _player.CurrentFrameRef;
+            }
         }
 
         // 驱动二阶弹簧生命感微动（呼吸、碎步、飞行前倾、拖拽钟摆、落地 Q 弹）。
-        var motion = _motionFeel.Update(deltaMs, step.Phase, step.VelocityX, step.VelocityY, step.JustLanded);
+        var motionPhase = flying && step.Phase == PetBehaviorPhase.Idle ? PetBehaviorPhase.Fly : step.Phase;
+        var motion = _motionFeel.Update(deltaMs, motionPhase, step.VelocityX, step.VelocityY, step.JustLanded);
         ApplyMotionTransform(motion);
 
         RenderFrame(frameToRender);
