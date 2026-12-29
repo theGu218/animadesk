@@ -1486,6 +1486,27 @@ public static class Program
             True(b.Body.PerchedSurfaceId == null && b.Body.Top >= 0, "放大后退出并留在可见区");
         });
 
+        Run("窗沿上下移动跨过站姿高度时，平滑坐下起身，不能瞬移整段裙摆高度", () =>
+        {
+            var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1000);
+            var b = NewBrain();
+            var set = AnimSet(PetActionState.Idle, PetActionState.SitDangle, PetActionState.Fly);
+            var edge = new PerchSurface(80, SurfaceKind.WindowTop, 400, 1000, 202);
+            WorldSnapshot World(double y) => new([new ScreenRect(0, 0, 1920, 1000)], [floor, edge with { TopY = y }]);
+            LandOn(b, edge, World(202), true, 650);
+            double last = b.Body.Top;
+            foreach (double y in new[] { 200, 202 })
+            {
+                for (int i = 0; i < 25; i++)
+                {
+                    var step = b.Step(16, World(y), CompanionMode.Quiet, true, false, set);
+                    True(step.Top >= 0 && Math.Abs(step.Top - last) < 5, $"跨站姿临界高度 {last} → {step.Top}");
+                    last = step.Top;
+                }
+                Near(y - 208 * (y == 200 ? .785 : .965), last, .02, "动作结束落在正确高度");
+            }
+        });
+
         Run("从高屏飞向错位副屏，跨边界前降低飞行高度给头部留足空间", () =>
         {
             var from = new PerchSurface(19, SurfaceKind.WindowTop, 100, 500, 210);

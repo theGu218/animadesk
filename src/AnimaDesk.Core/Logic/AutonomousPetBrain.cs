@@ -375,6 +375,7 @@ public sealed class AutonomousPetBrain
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
 
+        bool wasSeatedEdge = NeedsSeat;
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         UpdateWorldBounds(world, surfaces);
 
@@ -382,6 +383,8 @@ public sealed class AutonomousPetBrain
         if (IsGrounded() && _perchedId is long id)
             SyncPerch(surfaces, id);
 
+        if (wasSeatedEdge && !NeedsSeat && _perchedId.HasValue && _phase == PetBehaviorPhase.Idle)
+            EnterSit(SeatTransitionMs);
         if (NeedsSeat && (_phase == PetBehaviorPhase.Walk ||
             (_phase == PetBehaviorPhase.Emote && _emoteState == PetActionState.Land)))
             EnterIdle();
@@ -428,7 +431,7 @@ public sealed class AutonomousPetBrain
                 break;
         }
 
-        if (_phase is PetBehaviorPhase.Sit or PetBehaviorPhase.Activity || _seatProgress > 0)
+        if (NeedsSeat || _phase is PetBehaviorPhase.Sit or PetBehaviorPhase.Activity || _seatProgress > 0)
             UpdateSeatOffset(dtMs, world, surfaces);
 
         // 仅在动作状态需要切换时发出动画请求，避免每帧重启循环动画。
@@ -874,13 +877,7 @@ public sealed class AutonomousPetBrain
     // 仅改变渲染位置。脚底锚点仍用于跟随窗沿、起身和保存位置。
     private void UpdateSeatOffset(double dtMs, WorldSnapshot world, List<PerchSurface> surfaces)
     {
-        if (NeedsSeat)
-        {
-            // 坐姿专用平台的落点已经对准裙面。
-            _seatProgress = _seatDrop = 0;
-            return;
-        }
-        bool sitting = _phase == PetBehaviorPhase.Activity ||
+        bool sitting = NeedsSeat || _phase == PetBehaviorPhase.Activity ||
             (_phase == PetBehaviorPhase.Sit && _sitMs > SeatTransitionMs);
         _seatProgress = Math.Clamp(_seatProgress + (sitting ? dtMs : -dtMs) / SeatTransitionMs, 0, 1);
         if (_perchedId is long id && FindById(surfaces, id) is { Kind: SurfaceKind.WindowTop } edge)
@@ -889,8 +886,11 @@ public sealed class AutonomousPetBrain
             foreach (var area in world.WorkAreas)
             {
                 if (!area.ContainsPoint(CenterX, edge.TopY)) continue;
+                // 平台跨过站姿阈值时，抵消鞋底锚点的变化。至少保证头顶完整可见。
+                double depth = _height * SeatDepth;
+                double target = depth * SmoothStep(_seatProgress) - (NeedsSeat ? depth : 0);
                 double room = Math.Max(0, area.Bottom - _height - _top);
-                _seatDrop = Math.Min(room, _height * SeatDepth * SmoothStep(_seatProgress));
+                _seatDrop = Math.Max(area.Top - _top, Math.Min(room, target));
                 return;
             }
         }
@@ -978,6 +978,8 @@ public sealed class AutonomousPetBrain
         _justLanded = true;
         TransferPerch(s);
         _left = ClampCenter(CenterX, s) - _width * 0.5;
+        _seatProgress = NeedsSeat ? 1 : 0;
+        _seatDrop = 0;
         FoldWingsOrIdle();
     }
 
