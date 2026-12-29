@@ -150,6 +150,7 @@ public sealed class AutonomousPetBrain
         if (perch is null)
         {
             _perchedId = null; // 平台已不可用，解除绑定
+            _parked = _parkingMode == ParkingMode.StandInPlace;
             return;
         }
 
@@ -186,23 +187,12 @@ public sealed class AutonomousPetBrain
     }
 
     /// <summary>
-    /// 原地站立时直接收翅，保持鼠标松开的位置。自由悬停时若脚底靠近平台且速度不大则吸附；
+    /// 原地站立时优先停靠允许的窗沿，否则在松手处收翅。自由悬停时若脚底靠近平台且速度不大则吸附；
     /// 轻放到空白处则自由停放，只有甩出才进入 Fall。
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
-        if (_parkingMode == ParkingMode.StandInPlace)
-        {
-            // 不保留甩出速度，也不绑定脚下恰好经过的窗口。
-            _parked = true;
-            _perchedId = null;
-            KeepVisible(world);
-            _justLanded = _phase == PetBehaviorPhase.Dragged;
-            _landImpactVx = _landImpactVy = 0;
-            FoldWingsOrIdle();
-            return;
-        }
-
+        bool standing = _parkingMode == ParkingMode.StandInPlace;
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         double foot = FootY;
         double cx = CenterX;
@@ -210,10 +200,12 @@ public sealed class AutonomousPetBrain
 
         PerchSurface? best = null;
         double bestDist = double.MaxValue;
-        if (gentle)
+        if (standing || gentle)
         {
             foreach (var s in surfaces)
             {
+                // 原地站立只吸附开启的窗沿，不把靠近桌面底边的放置点拉走。
+                if (standing && s.Kind != SurfaceKind.WindowTop) continue;
                 if (!CenterInSurface(cx, s))
                     continue;
                 double d = Math.Abs(foot - s.TopY);
@@ -225,8 +217,19 @@ public sealed class AutonomousPetBrain
             }
         }
 
+        if (standing)
+            _vx = _vy = 0; // 手动放下始终忽略甩出速度。
         if (best is not null)
             LandOn(best.Value);
+        else if (standing)
+        {
+            _parked = true;
+            _perchedId = null;
+            KeepVisible(world);
+            _justLanded = _phase == PetBehaviorPhase.Dragged;
+            _landImpactVx = _landImpactVy = 0;
+            FoldWingsOrIdle();
+        }
         else if (gentle)
         {
             _parked = true;
@@ -298,14 +301,14 @@ public sealed class AutonomousPetBrain
     /// <summary>外部或测试直接命令扑翅飞往指定落脚点（进入 Fly）。</summary>
     public void ForceFlyTo(PerchSurface targetSurface, double targetCenterX)
     {
-        if (_parkingMode != ParkingMode.StandInPlace)
+        if (_phase != PetBehaviorPhase.Dragged)
             StartFly(targetSurface, targetCenterX);
     }
 
     /// <summary>
     /// 进入睡觉：若当前正停靠或站立（非 Dragged/Fall/WingCatch/Fly），切入 Sleep 相位并请求 Sleep 动画。
     /// 清单未配 Sleep 动画时播放器会自动回退 Idle，但脑子仍安静保持 Sleep 相位 + 深呼吸微动。
-    /// 睡眠期间绝不自主 Walk/Fly/Emote；脚下窗口消失或关闭停靠会立刻解除停靠扑翅安全落地并自动醒来。
+    /// 睡眠期间绝不自主 Walk/Fly/Emote；失去窗沿时原地站立继续睡，自由悬停自动醒来并扑翅落地。
     /// </summary>
     public void EnterSleep()
     {
@@ -334,10 +337,10 @@ public sealed class AutonomousPetBrain
     }
 
     /// <summary>
-    /// 核心单帧推进（兼容旧 4 参数签名）：默认允许自主乱飞、不启用按清单解锁的新场景动作。
+    /// 核心单帧推进（兼容旧 4 参数签名）：只有自由悬停默认允许自主飞行，不启用按清单解锁的新场景动作。
     /// </summary>
     public BehaviorStepResult Step(double deltaMs, WorldSnapshot world, CompanionMode mode, bool windowPerchEnabled)
-        => Step(deltaMs, world, mode, windowPerchEnabled, allowRandomFlight: true, availableAnimations: null);
+        => Step(deltaMs, world, mode, windowPerchEnabled, allowRandomFlight: _parkingMode == ParkingMode.FreeHover, availableAnimations: null);
 
     /// <summary>
     /// 核心单帧推进（完整签名）。对 NaN / Infinity / 非正 deltaMs 安全返回当前状态（不漂移不崩溃），
@@ -362,7 +365,7 @@ public sealed class AutonomousPetBrain
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         UpdateWorldBounds(world, surfaces);
 
-        // 停靠平台同步与跟随（地面阶段）。平台消失或窗口开关关闭导致 WindowTop 被过滤时立即转入 Fall。
+        // 停靠平台同步与跟随（地面阶段）。平台消失时遵循当前停放方式。
         if (IsGrounded() && _perchedId is long id)
             SyncPerch(surfaces, id);
 
@@ -458,14 +461,22 @@ public sealed class AutonomousPetBrain
             EnterEmote(PetActionState.Yawn, 3000);
             return;
         }
-        if (_parked)
+        if (_parked || _parkingMode == ParkingMode.StandInPlace)
         {
+            // 原地站立可以在窗沿读书、晃腿或按开关出行。无论落在哪，都不自动散步。
+            if (_parkingMode == ParkingMode.StandInPlace && _lastMode == CompanionMode.Lively)
+            {
+                if (_allowRandomFlight && _random.NextDouble() < .15 && TryAutoFly(surfaces))
+                    return;
+                if (TrySitOnWindow(surfaces))
+                    return;
+            }
             // 站立允许原地学习，空中悬停仅在手动点播时拿出道具。
             if (_parkingMode == ParkingMode.StandInPlace &&
                 TryEnterActivity(_lastMode == CompanionMode.Quiet ? QuietActivityChance : LivelyActivityChance))
                 return;
 
-            // 站立仍按陪伴模式和活跃频率做原地动作，不进入散步、跳跃或飞行分支。
+            // 依照活跃频率做原地动作。
             if (_parkingMode == ParkingMode.StandInPlace && _random.NextDouble() < .6)
             {
                 int count = _lastMode == CompanionMode.Quiet ? 2 : StandingEmotes.Length;
@@ -490,15 +501,7 @@ public sealed class AutonomousPetBrain
             return;
         }
 
-        // 停靠窗沿且清单解锁 SitDangle：高概率进入悠闲晃腿（8~16 秒）。
-        if (_availableAnimations is not null && _availableAnimations.Contains(PetActionState.SitDangle)
-            && _perchedId is long pid && FindById(surfaces, pid) is PerchSurface perch
-            && perch.Kind == SurfaceKind.WindowTop
-            && _random.NextDouble() < SitDangleChance)
-        {
-            EnterSit(8000.0 + _random.NextDouble() * 8000.0);
-            return;
-        }
+        if (TrySitOnWindow(surfaces)) return;
 
         // 活泼模式解锁看书/写代码时，允许偶尔安静进入 Activity。
         if (TryEnterActivity(LivelyActivityChance))
@@ -532,6 +535,15 @@ public sealed class AutonomousPetBrain
         {
             _decisionMs = RollIdleInterval(); // 继续待机一轮
         }
+    }
+
+    private bool TrySitOnWindow(List<PerchSurface> surfaces)
+    {
+        if (_availableAnimations?.Contains(PetActionState.SitDangle) != true ||
+            _perchedId is not long id || FindById(surfaces, id)?.Kind != SurfaceKind.WindowTop ||
+            _random.NextDouble() >= SitDangleChance) return false;
+        EnterSit(8000 + _random.NextDouble() * 8000);
+        return true;
     }
 
     // 优先匹配陪伴模式，连续两轮不重复。只有一种素材时也允许下一轮留空。
@@ -739,12 +751,24 @@ public sealed class AutonomousPetBrain
 
     // ---------- 停靠平台同步 ----------
 
+    private void ReleasePerch()
+    {
+        if (_parkingMode == ParkingMode.StandInPlace)
+        {
+            _perchedId = null;
+            _parked = true;
+            _vx = _vy = 0;
+            return;
+        }
+        EnterFall(0, 0);
+    }
+
     private void SyncPerch(List<PerchSurface> surfaces, long id)
     {
         var perch = FindById(surfaces, id);
         if (perch is null)
         {
-            EnterFall(0.0, 0.0); // 平台消失 / 窗口停靠关闭：解除绑定轻微下坠
+            ReleasePerch();
             return;
         }
         var s = perch.Value;
@@ -763,7 +787,7 @@ public sealed class AutonomousPetBrain
             var cont = FindAdjacentFloor(surfaces, s, dir);
             if (cont is null)
             {
-                EnterFall(0.0, 0.0);
+                ReleasePerch();
                 return;
             }
             TransferPerch(cont.Value);
@@ -957,7 +981,19 @@ public sealed class AutonomousPetBrain
                 candidates.Add(s);
         }
         if (candidates.Count == 0)
+        {
+            // 单屏没有合适窗口时也能在桌面两侧之间换个位置。
+            if (_parkingMode != ParkingMode.StandInPlace) return false;
+            foreach (var floor in surfaces)
+            {
+                if (floor.Kind != SurfaceKind.TaskbarFloor || !CenterInSurface(CenterX, floor)) continue;
+                double x = floor.Left + floor.Width * (CenterX < floor.Left + floor.Width / 2 ? .75 : .25);
+                if (Math.Abs(x - CenterX) < MinFlyDistance) continue;
+                StartFly(floor, x);
+                return true;
+            }
             return false;
+        }
 
         var pick = candidates[(int)(_random.NextDouble() * candidates.Count)];
         StartFly(pick, (pick.Left + pick.Right) * 0.5);
