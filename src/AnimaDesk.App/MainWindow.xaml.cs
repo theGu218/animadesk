@@ -289,7 +289,8 @@ public partial class MainWindow : Window
             SyncPhysicalSize();
 
         // 先结束上一帧的动作，让互动完成回调在本帧就能恢复悬停，避免闪过站立帧。
-        _player.Advance(deltaMs);
+        bool walking = _player.CurrentState is PetActionState.RunLeft or PetActionState.RunRight;
+        if (!walking) _player.Advance(deltaMs);
         var prevPhase = _brain.Phase;
         var step = _brain.Step(
             deltaMs,
@@ -298,6 +299,14 @@ public partial class MainWindow : Window
             _settings.WindowPerchEnabled,
             _settings.ActiveFlightPreference,
             _slicer.AvailableAnimations);
+
+        if (walking && step.Phase == PetBehaviorPhase.Walk)
+        {
+            // 以匀速时的步频为基准。只累计脚下走过的距离，不计窗沿平移和跨屏高度差。
+            const double referenceSpeed = 175;
+            double distance = Math.Abs(step.VelocityX) * Math.Min(deltaMs, 100) / 1000;
+            _player.Advance(distance / referenceSpeed * 1000);
+        }
 
         if (prevPhase == PetBehaviorPhase.Sleep && step.Phase != PetBehaviorPhase.Sleep)
             SyncMenus();
@@ -346,7 +355,7 @@ public partial class MainWindow : Window
             }
         }
 
-        // 驱动二阶弹簧生命感微动（呼吸、碎步、飞行前倾、拖拽钟摆、落地 Q 弹）。
+        // 驱动二阶弹簧生命感微动（呼吸、步行重心、飞行前倾、拖拽钟摆、落地 Q 弹）。
         var motionPhase = flying && step.Phase == PetBehaviorPhase.Idle ? PetBehaviorPhase.Fly : step.Phase;
         var motion = _motionFeel.Update(deltaMs, motionPhase, step.VelocityX, step.VelocityY, step.JustLanded);
         ApplyMotionTransform(motion);

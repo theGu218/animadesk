@@ -1716,6 +1716,17 @@ public static class Program
             True(minSy >= 0.975 && maxSy <= 1.025, $"Sleep ScaleY 幅值应在 ±0.025 内 [{minSy},{maxSy}]");
         });
 
+        Run("散步起伏由步伐画面控制，不叠加独立的上下弹跳", () =>
+        {
+            var engine = new MotionFeelEngine();
+            for (int i = 0; i < 180; i++)
+            {
+                double vx = i < 60 ? i * 2.9 : i < 120 ? 175 : 175 - (i - 119) * 2.9;
+                var motion = engine.Update(16, PetBehaviorPhase.Walk, vx, 0, false);
+                Near(0, motion.OffsetY, .01, "行走没有额外的竖直振荡");
+            }
+        });
+
         Run("飞行随水平速度前倾且钳制在 ±11°，上下柔和飘浮", () =>
         {
             var e = new MotionFeelEngine();

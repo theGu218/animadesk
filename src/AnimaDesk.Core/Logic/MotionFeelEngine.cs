@@ -10,7 +10,7 @@ public readonly record struct MotionTransform(double OffsetX, double OffsetY, do
 
 /// <summary>
 /// 程序化 2D 生命感物理微动引擎：纯数学、零 WPF 依赖，彻底消除硬切僵硬感。
-/// 用一组二阶欠阻尼弹簧追踪各行为阶段的目标微动（呼吸律动、碎步起伏、飞行前倾、
+/// 用一组二阶欠阻尼弹簧追踪各行为阶段的目标微动（呼吸律动、步行重心、飞行前倾、
 /// 拖拽钟摆、下落拉伸），落地 / 摸头触发 Q 弹压扁脉冲再由弹簧自然回正。
 /// 切换阶段只改变弹簧目标值，位移 / 速度连续，绝不跳变；输出严格钳制且绝不产生 NaN / Infinity。
 /// </summary>
@@ -139,9 +139,8 @@ public sealed class MotionFeelEngine
             }
             case PetBehaviorPhase.Walk:
             {
-                // 轻快小碎步起伏：OffsetY 在 -3.5~0px 间节奏律动。
-                targetOy = -3.5 * (0.5 - 0.5 * Math.Cos(Tau * t / 320.0));
-                targetRot = Math.Clamp(velocityX / 175.0 * 2.5, -2.5, 2.5); // 随速度微微前倾 ±2.5°
+                // 原画已包含抬腿和落脚的高度变化，只让重心随实际速度前倾。
+                targetRot = Math.Clamp(velocityX / 175.0 * 1.2, -1.2, 1.2);
                 break;
             }
             case PetBehaviorPhase.Fly:
