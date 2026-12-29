@@ -451,6 +451,8 @@
       ]
     },
     "ReadBook": {
+      "patCells": [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34],
+      "closedEyesCell": 37,
       "loop": false,
       "sheet": "animations/reading.png",
       "columns": 8, "rows": 7,
@@ -614,6 +616,8 @@
       ]
     },
     "Coding": {
+      "patCells": [20, 22, 24, 26, 28, 30, 32, 34, 36, 38],
+      "closedEyesCell": 62,
       "loop": false,
       "sheet": "animations/coding.png",
       "columns": 8, "rows": 8,
@@ -768,6 +772,8 @@
       ]
     },
     "Idle": {
+      "patCells": [0, 4, 5],
+      "closedEyesCell": 2,
       "loop": true,
       "frames": [
         { "row": 0, "column": 0, "durationMs": 620 },

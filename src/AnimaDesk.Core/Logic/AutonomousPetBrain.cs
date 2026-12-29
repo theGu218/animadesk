@@ -76,6 +76,7 @@ public sealed class AutonomousPetBrain
     private double _seatProgress;
     private double _seatDrop;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
+    internal bool HoldingPose { get; set; }
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private PetActionState? _lastActivity;
     private PetActionState? _lastChoice;
@@ -376,7 +377,7 @@ public sealed class AutonomousPetBrain
         switch (_phase)
         {
             case PetBehaviorPhase.Idle:
-                StepIdle(dtMs, surfaces);
+                if (!HoldingPose) StepIdle(dtMs, surfaces);
                 break;
             case PetBehaviorPhase.Walk:
                 StepWalk(dt, surfaces);
@@ -409,7 +410,7 @@ public sealed class AutonomousPetBrain
                 break;
             case PetBehaviorPhase.Activity:
                 if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
-                _activityMs -= dtMs;
+                if (!HoldingPose) _activityMs -= dtMs;
                 if (_activityMs <= 0.0)
                     FinishActivity();
                 break;

@@ -12,6 +12,41 @@ public sealed class SpriteTimelinePlayer
     private int _frameIndex;
     // 当前帧已经消耗的毫秒数（0 <= _elapsedInFrame < 当前帧时长）。
     private double _elapsedInFrame;
+    internal const double PatDurationMs = 1950;
+    private double? _waitForPat;
+    private int _patFrame;
+    internal double PatElapsedMs { get; private set; }
+    internal bool Patting => _waitForPat == 0;
+
+    internal bool RequestHeadPat()
+    {
+        if (_waitForPat.HasValue) return true;
+        var anim = _manifest.Animations[CurrentState];
+        int columns = anim.Columns ?? _manifest.Columns;
+        if (anim.PatCells is not { Length: > 0 } safe || anim.ClosedEyesCell is not >= 0 || columns <= 0)
+            return false;
+
+        double wait = 0;
+        for (int i = _frameIndex; i < anim.Frames.Count; i++)
+        {
+            var frame = anim.Frames[i];
+            if (safe.Contains(frame.Row * columns + frame.Column))
+            {
+                _patFrame = i;
+                _waitForPat = wait;
+                PatElapsedMs = 0;
+                return true;
+            }
+            wait += frame.DurationMs - (i == _frameIndex ? _elapsedInFrame : 0);
+        }
+        return false;
+    }
+
+    internal void CancelHeadPat()
+    {
+        _waitForPat = null;
+        PatElapsedMs = 0;
+    }
 
     /// <summary>
     /// 一次性（非循环）动作播完并切回 Idle 时触发，参数为刚播完的状态。
@@ -121,6 +156,30 @@ public sealed class SpriteTimelinePlayer
         if (double.IsNaN(deltaMs) || double.IsInfinity(deltaMs) || deltaMs <= 0)
             return CurrentFrame;
 
+        if (_waitForPat is double wait)
+        {
+            if (deltaMs < wait)
+            {
+                _waitForPat = wait - deltaMs;
+                return AdvanceFrames(deltaMs);
+            }
+            if (wait > 0)
+            {
+                // 直接落到安全帧开头，避免小数毫秒累加误差把上一张翻页帧定住。
+                _frameIndex = _patFrame;
+                _elapsedInFrame = 0;
+            }
+            _waitForPat = 0;
+            PatElapsedMs += deltaMs - wait;
+            if (PatElapsedMs < PatDurationMs) return CurrentFrame;
+            deltaMs = PatElapsedMs - PatDurationMs;
+            CancelHeadPat();
+        }
+        return AdvanceFrames(deltaMs);
+    }
+
+    private GridCoord AdvanceFrames(double deltaMs)
+    {
         if (!_manifest.Animations.TryGetValue(CurrentState, out var anim) || anim.Frames.Count == 0)
             return CurrentFrame;
 
@@ -190,6 +249,7 @@ public sealed class SpriteTimelinePlayer
         if (!_manifest.Animations.TryGetValue(state, out var anim))
             throw new InvalidOperationException($"角色清单缺少必需动画: {state}。");
 
+        CancelHeadPat();
         CurrentState = state;
         _frameIndex = 0;
         _elapsedInFrame = 0;

@@ -32,6 +32,7 @@ public static class Program
         RunMotionFeelTests();
         RunPlayerUpgradeTests(jsonPath, manifest);
         RunBrainUpgradeTests();
+        RunHeadPatTests(manifest);
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -45,6 +46,58 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunHeadPatTests(CharacterManifest manifest)
+    {
+        foreach (var state in new[] { PetActionState.ReadBook, PetActionState.Coding, PetActionState.Idle })
+        {
+            Run($"{state} 摸头停在当前姿势，恢复时保留帧内时间和结束回调", () =>
+            {
+                var p = new SpriteTimelinePlayer(manifest);
+                var frames = manifest.Animations[state].Frames;
+                p.Play(state);
+                int finished = 0;
+                p.OneShotCompleted += _ => finished++;
+                int start = state == PetActionState.Idle ? 0 : 20;
+                p.Advance(frames.Take(start).Sum(f => f.DurationMs) + 41.5);
+                True(p.RequestHeadPat(), "当前帧可以摸头");
+                p.Advance(600);
+                True(p.Patting && p.CurrentFrameIndex == start, "保持当前帧");
+                True(p.RequestHeadPat(), "连续摸头合并");
+                p.Advance(SpriteTimelinePlayer.PatDurationMs - 600 + frames[start].DurationMs - 42);
+                True(!p.Patting && p.CurrentFrameIndex == start, "还剩半毫秒");
+                p.Advance(.5);
+                Eq(start + 1, p.CurrentFrameIndex, "帧内时间没有丢失");
+                Eq(0, finished, "没有提前完成");
+                p.Advance(19000);
+                Eq(state == PetActionState.Idle ? 0 : 1, finished, "只回调一次");
+            });
+        }
+        Run("翻页中摸头要等剩余 763 毫秒，拖动始终优先", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest);
+            p.Play(PetActionState.ReadBook);
+            p.Advance(manifest.Animations[PetActionState.ReadBook].Frames.Take(55).Sum(f => f.DurationMs) + 37);
+            True(p.RequestHeadPat(), "排队等待落稳");
+            p.Advance(762);
+            True(!p.Patting && p.CurrentFrameIndex == 70, "翻页没有提前打断");
+            p.Advance(18);
+            True(p.Patting && p.CurrentFrameIndex == 71, "刚进入稳定帧");
+            Near(17, p.PatElapsedMs, .01, "本次 tick 多余时间转给摸头");
+            p.Play(PetActionState.Fly);
+            p.Advance(200);
+            True(!p.Patting && p.CurrentState == PetActionState.Fly, "拖起取消");
+        });
+        Run("合电脑时没有剩余安全帧，轻触不会丢失收尾", () =>
+        {
+            var p = new SpriteTimelinePlayer(manifest);
+            p.Play(PetActionState.Coding);
+            p.Advance(13800);
+            True(!p.RequestHeadPat() && p.CurrentState == PetActionState.Coding, "结束前保留进度");
+            p.Advance(222);
+            Eq(PetActionState.Idle, p.CurrentState, "正常结束");
+        });
     }
 
     // ---------- 测试运行与断言基础设施 ----------

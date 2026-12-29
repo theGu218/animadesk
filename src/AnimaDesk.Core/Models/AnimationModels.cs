@@ -85,6 +85,12 @@ public sealed class SpriteAnimationSpec
     [System.Text.Json.Serialization.JsonInclude]
     internal int[]? LandingFrames { get; set; }
 
+    // 使用原画中的格子编号，重复引用同一个格子的帧共享安全姿势。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal int[]? PatCells { get; set; }
+    [System.Text.Json.Serialization.JsonInclude]
+    internal int? ClosedEyesCell { get; set; }
+
     /// <summary>可选外挂图像相对路径（例如 animations/fly.png）；留空表示使用主 spritesheet。</summary>
     public string? Sheet { get; set; }
 
