@@ -12,6 +12,22 @@ public sealed class SpriteTimelinePlayer
     private int _frameIndex;
     // 当前帧已经消耗的毫秒数（0 <= _elapsedInFrame < 当前帧时长）。
     private double _elapsedInFrame;
+    private const double OpenWingFrameMs = 25;
+    private double _openingMs;
+    private int _foldAtLaunch;
+    private int OpeningIndex => _foldAtLaunch + (int)Math.Ceiling(_openingMs / OpenWingFrameMs);
+
+    // 只在站立自主起飞时调用。收翅序列反向展开，到与飞行首帧相同的翼角再交给振翅循环。
+    internal void OpenWings()
+    {
+        if (CurrentState != PetActionState.Fly || _frameIndex != 0 || _manifest.Id != "gpt-dragon" ||
+            !_manifest.Animations.TryGetValue(PetActionState.Land, out var fold) ||
+            fold.LandingFrames is not { Length: > 0 } map || (uint)map[0] >= fold.Frames.Count) return;
+        _foldAtLaunch = map[0];
+        _openingMs = (fold.Frames.Count - 1 - _foldAtLaunch) * OpenWingFrameMs;
+    }
+
+    internal void CancelOpening() => _openingMs = 0;
     // 原画一个步态周期 920 ms，接触帧的支撑脚相差约 32/384 图素。
     // 窗口在 100% 时高 230，8 步相位共前进约 128 物理像素。
     internal static double StrideTime(double distance, double height)
@@ -94,6 +110,7 @@ public sealed class SpriteTimelinePlayer
     {
         get
         {
+            if (_openingMs > 0) return _manifest.Animations[PetActionState.Land].Frames[OpeningIndex].ToCoord();
             if (_manifest.Animations.TryGetValue(CurrentState, out var anim) && anim.Frames.Count > 0)
             {
                 int idx = Math.Clamp(_frameIndex, 0, anim.Frames.Count - 1);
@@ -112,6 +129,11 @@ public sealed class SpriteTimelinePlayer
     {
         get
         {
+            if (_openingMs > 0)
+            {
+                var fold = _manifest.Animations[PetActionState.Land];
+                return fold.Frames[OpeningIndex].ToFrameRef(fold.Sheet);
+            }
             if (_manifest.Animations.TryGetValue(CurrentState, out var anim) && anim.Frames.Count > 0)
             {
                 int idx = Math.Clamp(_frameIndex, 0, anim.Frames.Count - 1);
@@ -149,7 +171,7 @@ public sealed class SpriteTimelinePlayer
             _manifest.Animations[resolved] is { LandingFrames: { } map } landing &&
             map.Length == _manifest.Animations[CurrentState].Frames.Count &&
             (uint)map[_frameIndex] < landing.Frames.Count)
-            start = map[_frameIndex];
+            start = _openingMs > 0 ? OpeningIndex : map[_frameIndex];
 
         // 中途叫醒时从刚才的蜷尾姿势往回播，跳过熟睡后的睁眼段。
         if (resolved == PetActionState.Wake && CurrentState == PetActionState.CurlUp)
@@ -182,6 +204,14 @@ public sealed class SpriteTimelinePlayer
     {
         if (double.IsNaN(deltaMs) || double.IsInfinity(deltaMs) || deltaMs <= 0)
             return CurrentFrame;
+
+        if (_openingMs > 0)
+        {
+            double used = Math.Min(deltaMs, _openingMs);
+            _openingMs -= used;
+            deltaMs -= used;
+            if (deltaMs <= 0) return CurrentFrame;
+        }
 
         if (_waitForPat is double wait)
         {
@@ -277,6 +307,7 @@ public sealed class SpriteTimelinePlayer
             throw new InvalidOperationException($"角色清单缺少必需动画: {state}。");
 
         CancelHeadPat();
+        CancelOpening();
         CurrentState = state;
         _frameIndex = 0;
         _elapsedInFrame = 0;

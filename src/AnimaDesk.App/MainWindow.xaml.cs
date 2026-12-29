@@ -317,13 +317,18 @@ public partial class MainWindow : Window
 
         if (step.Phase != PetBehaviorPhase.Walk && step.RequestedAnimation.HasValue)
         {
+            bool departing = step.Phase == PetBehaviorPhase.Fly && prevPhase == PetBehaviorPhase.Idle &&
+                _player.CurrentState is PetActionState.Idle or PetActionState.Blink &&
+                HasDragonRig && _slicer.AvailableAnimations.Contains(PetActionState.Land);
             _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
+            if (departing) _player.OpenWings();
             if (step.Phase == PetBehaviorPhase.Activity)
                 Speak(_player.CurrentState == PetActionState.ReadBook ? CompanionMoment.Reading : CompanionMoment.Coding);
             else if (step is { Phase: PetBehaviorPhase.Emote, RequestedAnimation: PetActionState.Yawn })
                 Speak(CompanionMoment.Yawn);
         }
 
+        if (step.Phase == PetBehaviorPhase.Dragged) _player.CancelOpening();
         var frameToRender = _player.CurrentFrameRef;
 
         bool idle = !_player.Patting && !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;

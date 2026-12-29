@@ -45,12 +45,17 @@ public sealed class MotionFeelEngine
     public void TriggerLandingSquash(double impactSpeed = 300.0)
     {
         double speed = Math.Abs(Sanitize(impactSpeed, 300.0));
+        ApplyLanding(speed, 1);
+    }
+
+    private void ApplyLanding(double speed, double weight)
+    {
         double k = Math.Clamp(speed / 600.0, 0.0, 1.0); // 0~600px/s 线性映射压扁强度
-        _scaleY.Pos = 0.93 - 0.05 * k; // 0.93（轻）~ 0.88（重）
-        _scaleY.Vel = 0.0;
-        _scaleX.Pos = 1.05 + 0.04 * k; // 1.05（轻）~ 1.09（重）
-        _scaleX.Vel = 0.0;
-        _offsetY.Vel += 60.0 * k;      // 落地瞬间轻微下压，再由弹簧抬回
+        _scaleY.Pos += weight * (.93 - .05 * k - _scaleY.Pos);
+        _scaleX.Pos += weight * (1.05 + .04 * k - _scaleX.Pos);
+        _scaleY.Vel *= 1 - weight;
+        _scaleX.Vel *= 1 - weight;
+        _offsetY.Vel += 60 * k * weight;
     }
 
     /// <summary>
@@ -98,7 +103,12 @@ public sealed class MotionFeelEngine
         velocityY = Sanitize(velocityY, 0.0);
 
         if (justLanded)
-            TriggerLandingSquash(Math.Abs(velocityY));
+        {
+            // 平飞减速到零或鼠标轻放时没有冲击。保留当前呼吸相位，随垂直速度平滑增加缓冲。
+            double impact = Math.Abs(velocityY);
+            double fraction = Math.Min(1, impact / 160);
+            ApplyLanding(impact, fraction * fraction * (3 - 2 * fraction));
+        }
 
         _breathMs += dtMs;
         double t = _breathMs;

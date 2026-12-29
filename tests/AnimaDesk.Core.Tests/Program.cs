@@ -438,6 +438,33 @@ public static class Program
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
         });
 
+        Run("自主起飞从收拢的翅膀展开，途中落下时从当前翼角收翅", () =>
+        {
+            var fly = manifest.Animations[PetActionState.Fly];
+            var fold = manifest.Animations[PetActionState.Land];
+            var p = new SpriteTimelinePlayer(manifest);
+            p.Play(PetActionState.Fly);
+            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "鼠标抓取无需等展翅");
+            p.Play(PetActionState.Idle);
+            p.Play(PetActionState.Fly);
+            p.OpenWings();
+            Eq(fold.Frames[^1].ToFrameRef(fold.Sheet), p.CurrentFrameRef, "站立自主起飞先从收拢姿势开始");
+            p.Advance(120);
+            var partial = p.CurrentFrameRef;
+            True(partial != fold.Frames[^1].ToFrameRef(fold.Sheet) && partial.Sheet == fold.Sheet, "翅膀展开途中");
+            p.Play(PetActionState.Land);
+            Eq(partial, p.CurrentFrameRef, "中途收翅不能换角度");
+            p.Play(PetActionState.Fly);
+            p.OpenWings();
+            p.Advance(60);
+            p.CancelOpening();
+            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "中途抓起接管");
+            p.OpenWings();
+            p.Advance(250 + 38);
+            Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "大步长跨过展翅后保留余时");
+            Eq(p.CurrentFrame, p.CurrentFrameRef.Coord, "两种取帧接口一致");
+        });
+
         Run("落地收翅从振翅中最接近的角度起播，着陆后只触发一次", () =>
         {
             var land = PetActionState.Land;
@@ -2241,6 +2268,18 @@ public static class Program
             }
             True(maxOy - minOy > 6, $"飞行应有上下飘浮律动（幅值 {maxOy - minOy}）");
             True(minOy >= -7 && maxOy <= 7, $"飘浮幅度应约 ±6px [{minOy},{maxOy}]");
+        });
+
+        Run("水平飞抵和鼠标轻放时不应整个人突然压矮", () =>
+        {
+            foreach (double speed in new[] { 0, 5, 20, -20 })
+            {
+                var motion = new MotionFeelEngine();
+                var before = motion.Update(16, PetBehaviorPhase.Fly, 0, speed, false);
+                var after = motion.Update(16, PetBehaviorPhase.Emote, 0, speed, true);
+                True(Math.Abs(before.ScaleY - after.ScaleY) < .01, $"落地速度 {speed}，高度突变 {after.ScaleY:F3}");
+                True(Math.Abs(before.ScaleX - after.ScaleX) < .01, "轻放时不应突然横向膨胀");
+            }
         });
 
         Run("落地 Q 弹压扁后平滑回正（带过冲），冲击越大压扁越深", () =>

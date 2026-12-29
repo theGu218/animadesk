@@ -365,6 +365,57 @@ internal static class Program
             ExportPreview(clips, ["向左 · 原速", "向右 · 原速", "150% 缩放 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
     }
 
+    // 固定镜头单独检查翼角和接触时的弹簧响应，不模拟桌面的飞行路线。
+    private static void ExportFlight(MainWindow pet)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var player = Field<SpriteTimelinePlayer>(pet, "_player");
+        var launch = typeof(SpriteTimelinePlayer).GetMethod("OpenWings", flags)!;
+        var render = typeof(MainWindow).GetMethod("RenderFrame", flags)!;
+        var sprite = (Image)pet.FindName("SpriteImage");
+        var clips = new System.Collections.Generic.List<BitmapSource>[3];
+        for (int c = 0; c < 3; c++)
+        {
+            int landingMs = c == 2 ? 150 : 1150;
+            var feel = new MotionFeelEngine();
+            clips[c] = new();
+            player.Play(PetActionState.Idle, true);
+            for (int ms = 0; ms <= 2100; ms += 10)
+            {
+                player.Advance(10);
+                if (ms == 50)
+                {
+                    player.Play(PetActionState.Fly);
+                    launch.Invoke(player, null);
+                }
+                if (ms == landingMs) player.Play(PetActionState.Land);
+                var phase = player.CurrentState switch
+                {
+                    PetActionState.Fly => PetBehaviorPhase.Fly,
+                    PetActionState.Land => PetBehaviorPhase.Emote,
+                    _ => PetBehaviorPhase.Idle
+                };
+                var motion = feel.Update(10, phase, 0, c == 1 ? 350 : 0, ms == landingMs);
+                if (ms % 50 != 0) continue;
+                render.Invoke(pet, [player.CurrentFrameRef]);
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.PushTransform(new TranslateTransform(0, motion.OffsetY * 416 / 230));
+                    dc.PushTransform(new ScaleTransform(motion.ScaleX, motion.ScaleY, 192, 401));
+                    dc.DrawImage(sprite.Source, new Rect(0, 0, 384, 416));
+                    dc.Pop();
+                    dc.Pop();
+                }
+                var frame = new RenderTargetBitmap(384, 416, 96, 96, PixelFormats.Pbgra32);
+                frame.Render(visual);
+                clips[c].Add(frame);
+            }
+            Check(player.CurrentState == PetActionState.Idle, "收翅后应回到站姿");
+        }
+        ExportPreview(clips, ["平稳落地", "快速落地", "展翅途中收回"], clips[0].Count + 8, "flight.gif");
+    }
+
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
     [STAThread]
     private static void Main()
@@ -478,7 +529,27 @@ internal static class Program
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(walk));
             using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk.png"))) png.Save(file);
+            var flight = new DrawingVisual();
+            using (var canvas = flight.RenderOpen())
+            {
+                var fold = model.Animations[PetActionState.Land];
+                var hover = model.Animations[PetActionState.Fly];
+                for (int i = 0; i < 21; i++)
+                {
+                    var frame = i < 18 ? fold.Frames[i].ToFrameRef(fold.Sheet)
+                        : i < 20 ? hover.Frames[(i - 18) * 4].ToFrameRef(hover.Sheet) : new SpriteFrameRef(null, 0, 0);
+                    Invoke("RenderFrame", frame);
+                    canvas.DrawImage(((Image)pet.FindName("SpriteImage")).Source.Clone(),
+                        new Rect(i % 7 * 160, i / 7 * 174, 160, 174));
+                }
+            }
+            var landing = new RenderTargetBitmap(1120, 522, 96, 96, PixelFormats.Pbgra32);
+            landing.Render(flight);
+            var landingPng = new PngBitmapEncoder();
+            landingPng.Frames.Add(BitmapFrame.Create(landing));
+            using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "landing.png"))) landingPng.Save(file);
             CheckWalkPlayback(pet, model);
+            if (Environment.GetCommandLineArgs().Contains("--preview")) ExportFlight(pet);
             pet.Hide();
             var tray = Field<object>(pet, "_trayService");
             var trayMenu = Field<Forms.ContextMenuStrip>(tray, "_menu");
