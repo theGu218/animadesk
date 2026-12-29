@@ -56,6 +56,52 @@ internal static class Program
         {
             pet.Show();
             Flush();
+            var brain = Field<AutonomousPetBrain>(pet, "_brain");
+            var player = Field<SpriteTimelinePlayer>(pet, "_player");
+            const BindingFlags nonPublic = BindingFlags.NonPublic | BindingFlags.Instance;
+            void Invoke(string method, params object[] args) => typeof(MainWindow).GetMethod(method, nonPublic)!.Invoke(pet, args);
+            foreach (var activity in new[] { PetActionState.ReadBook, PetActionState.Coding })
+            {
+                Invoke("PlayInteraction", activity);
+                Invoke("OnTick", pet, EventArgs.Empty);
+                player.Play(activity, restartIfSame: true);
+                player.Advance(1030);
+                typeof(MainWindow).GetField("_pointerDownOnHead", nonPublic)!.SetValue(pet, true);
+                Invoke("EndPointerInteraction", true);
+                Check(brain.Phase == PetBehaviorPhase.Activity, "摸头不能中断活动");
+                player.Advance(660);
+                Invoke("RenderFrame", player.CurrentFrameRef);
+                var sprite = (Image)pet.FindName("SpriteImage");
+                Check(sprite.Source is WriteableBitmap && player.CurrentState == activity, "使用当前活动姿势回应");
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create((BitmapSource)sprite.Source));
+                using var stream = File.Create(Path.Combine(AppContext.BaseDirectory, activity + ".png"));
+                encoder.Save(stream);
+                player.Advance(1350);
+                Invoke("RenderFrame", player.CurrentFrameRef);
+                Check(sprite.Source is not WriteableBitmap && player.CurrentState == activity, "摸头后继续播放");
+            }
+            Console.WriteLine("阅读与编程摸头通过");
+            var sheet = new DrawingVisual();
+            using (var dc = sheet.RenderOpen())
+            {
+                int row = 0;
+                foreach (var state in new[] { PetActionState.Idle, PetActionState.RunRight, PetActionState.RunLeft })
+                {
+                    int col = 0;
+                    foreach (var frame in model.Animations[state].Frames)
+                    {
+                        Invoke("RenderFrame", frame.ToFrameRef(null));
+                        dc.DrawImage(((Image)pet.FindName("SpriteImage")).Source, new Rect(col++ * 144, row * 156, 144, 156));
+                    }
+                    row++;
+                }
+            }
+            var walk = new RenderTargetBitmap(1152, 468, 96, 96, PixelFormats.Pbgra32);
+            walk.Render(sheet);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(walk));
+            using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk.png"))) png.Save(file);
             pet.Hide();
             var tray = Field<object>(pet, "_trayService");
             var trayMenu = Field<Forms.ContextMenuStrip>(tray, "_menu");

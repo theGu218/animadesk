@@ -77,6 +77,7 @@ public partial class MainWindow : Window
     private readonly MenuItem _menuScaleLarge;
 
     private SpriteFrameRef? _lastRenderedFrame;
+    private HeadPatRenderer? _patRenderer;
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _pointerDownOnHead;
@@ -295,6 +296,7 @@ public partial class MainWindow : Window
         // 先结束上一帧的动作，让互动完成回调在本帧就能恢复悬停，避免闪过站立帧。
         bool walking = _player.CurrentState is PetActionState.RunLeft or PetActionState.RunRight;
         if (!walking) _player.Advance(deltaMs);
+        _brain.HoldingPose = _player.Patting;
         var prevPhase = _brain.Phase;
         var step = _brain.Step(
             deltaMs,
@@ -324,7 +326,7 @@ public partial class MainWindow : Window
 
         var frameToRender = _player.CurrentFrameRef;
 
-        bool idle = !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;
+        bool idle = !_player.Patting && !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;
         bool isLooking = false;
         if (step.AllowGaze && _settings.GazeFollowEnabled && idle)
         {
@@ -425,6 +427,16 @@ public partial class MainWindow : Window
 
     private void RenderFrame(SpriteFrameRef frameRef)
     {
+        if (_player.Patting && _manifest.Animations[_player.CurrentState] is { ClosedEyesCell: int cell } anim)
+        {
+            int columns = anim.Columns ?? _manifest.Columns;
+            var eyes = new SpriteFrameRef(anim.Sheet, cell / columns, cell % columns);
+            _lastRenderedFrame = null;
+            _patRenderer ??= new HeadPatRenderer();
+            SpriteImage.Source = _patRenderer.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
+                _player.CurrentState, _player.PatElapsedMs);
+            return;
+        }
         if (_lastRenderedFrame == frameRef)
             return;
         _lastRenderedFrame = frameRef;
@@ -465,6 +477,7 @@ public partial class MainWindow : Window
         if (!_isDragging && Math.Sqrt(dx * dx + dy * dy) >= DragThresholdPx)
         {
             _isDragging = true;
+            _player.CancelHeadPat();
             ResetIdleEffects();
             var rect = ReadPhysicalBounds();
             _brain.BeginDrag(rect.Left, rect.Top);
@@ -545,6 +558,13 @@ public partial class MainWindow : Window
                 if (_brain.Phase == PetBehaviorPhase.Idle) PlayInteraction(PetActionState.Wave);
                 SyncMenus();
                 return;
+            }
+
+            if (wasHeadPat && _brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
+            {
+                // 刚切入或即将合书时也保留学习进度。没有剩余安全姿势时只做轻微回弹。
+                if (_player.RequestHeadPat() || _brain.Phase == PetBehaviorPhase.Activity)
+                    return;
             }
 
             // 区分摸头（上半身）与戳身体（下半身）的轻快回应。

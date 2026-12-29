@@ -1,0 +1,132 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using AnimaDesk.Core.Models;
+
+namespace AnimaDesk.App.Rendering;
+
+// GPT 小姐原画的关节位置与 tools/render_companion_actions.mjs 中的摸头样片共用 384×416 坐标。
+// 只在回应期间更新。缓存原帧、眼皮与采样缓冲，固定鞋底，手部和道具一起跟随肩膀。
+internal sealed class HeadPatRenderer
+{
+    private const int W = 384, H = 416, Grid = 8;
+    private readonly uint[] _pose = new uint[W * H];
+    private readonly uint[] _eyes = new uint[W * H];
+    private readonly uint[] _texture = new uint[W * H];
+    private readonly uint[] _output = new uint[W * H];
+    private readonly WriteableBitmap _frame = new(W, H, 96, 96, PixelFormats.Pbgra32, null);
+    private readonly (double X, double Y)[,] _joints = new (double, double)[H / Grid + 1, W / Grid + 1];
+    private BitmapSource? _source;
+
+    internal BitmapSource Render(BitmapSource pose, BitmapSource eyes, PetActionState state, double elapsedMs)
+    {
+        if (pose.PixelWidth != W || pose.PixelHeight != H || eyes.PixelWidth != W || eyes.PixelHeight != H)
+            return pose;
+
+        if (_source != pose)
+        {
+            new FormatConvertedBitmap(pose, PixelFormats.Pbgra32, null, 0).CopyPixels(_pose, W * 4, 0);
+            new FormatConvertedBitmap(eyes, PixelFormats.Pbgra32, null, 0).CopyPixels(_eyes, W * 4, 0);
+            Array.Copy(_pose, _texture, _pose.Length);
+            _source = pose;
+        }
+
+        double t = elapsedMs / 1000;
+        double bow = Pulse(t, .45, 1.16, .6);
+        double shoulder = Pulse(t - .12, .43, 1.16, .58);
+        double follow = Pulse(t - .18, .45, 1.17, .59);
+        double sway = Math.Sin((t - .12) * 6.3) * shoulder;
+        double side = state == PetActionState.Idle ? 1 : -1;
+        double angle = side * (.092 * bow + .024 * sway);
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        double blink = Pulse(t - .07, .13, 1.05, .20);
+        for (int y = 170; y < 215; y++)
+        for (int x = 126; x < 242; x++)
+        {
+            int i = y * W + x;
+            double mask = Ease(y, 172, 180) * Ease(y, 211, 204) * Ease(x, 128, 136) * Ease(x, 238, 230);
+            _texture[i] = Blend(_pose[i], _eyes[i], (int)(256 * mask * blink));
+        }
+
+        for (int y = 0; y <= H; y += Grid)
+        for (int x = 0; x <= W; x += Grid)
+        {
+            double head = Ease(y, 253, 202);
+            double direction = x < 185 ? -1 : 1;
+            double wing = Zone(x, y, x < 185 ? 66 : 313, 268, 61, 42);
+            double tail = Zone(x, y, 301, 354, 55, 56);
+            double hair = Zone(x, y, x < 185 ? 99 : 274, 227, 45, 62);
+            double hands = Ease(y, 221, 247) * Ease(y, 352, 301) * Ease(Math.Abs(x - 184), 118, 75);
+            // 以颈窝为轴逆向采样，发梢、小翅膀和尾巴比头部稍晚回正。
+            double u = x - 184 - side * (3.5 * bow + 1.5 * sway);
+            double v = y - 224 - 7 * bow - 1.5 * sway;
+            double dx = (184 + cos * u + sin * v - x) * head +
+                7 * side * (bow - shoulder) * hair + 3 * direction * follow * wing;
+            double dy = (224 - sin * u + cos * v - y) * head - 4 * follow * wing +
+                7 * Math.Sin(t * 6.28 - .9) * follow * tail -
+                (state == PetActionState.Idle ? -2 : 6) * shoulder * hands;
+            _joints[y / Grid, x / Grid] = (dx, dy);
+        }
+        Sample();
+        _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
+        return _frame;
+    }
+
+    private void Sample()
+    {
+        for (int y = 0; y < H; y++)
+        {
+            int row = y / Grid;
+            double v = y % Grid / (double)Grid;
+            for (int x = 0; x < W; x += Grid)
+            {
+                int col = x / Grid;
+                var a = _joints[row, col];
+                var b = _joints[row, col + 1];
+                var c = _joints[row + 1, col];
+                var d = _joints[row + 1, col + 1];
+                double dx = a.X + (c.X - a.X) * v, dy = a.Y + (c.Y - a.Y) * v;
+                double sx = (b.X + (d.X - b.X) * v - dx) / Grid;
+                double sy = (b.Y + (d.Y - b.Y) * v - dy) / Grid;
+                for (int k = 0; k < Grid; k++, dx += sx, dy += sy)
+                {
+                    double px = x + k + dx, py = y + dy;
+                    int dst = y * W + x + k;
+                    if (px < 0 || py < 0 || px >= W - 1 || py >= H - 1)
+                    {
+                        _output[dst] = 0;
+                        continue;
+                    }
+                    int src = (int)py * W + (int)px;
+                    int fx = (int)((px - (int)px) * 256), fy = (int)((py - (int)py) * 256);
+                    _output[dst] = Blend(Blend(_texture[src], _texture[src + 1], fx),
+                        Blend(_texture[src + W], _texture[src + W + 1], fx), fy);
+                }
+            }
+        }
+    }
+
+    private static uint Blend(uint a, uint b, int weight)
+    {
+        const uint pair = 0x00ff00ff;
+        uint w = (uint)weight;
+        uint rb = ((a & pair) * (256 - w) + (b & pair) * w) >> 8;
+        uint ga = ((a >> 8) & pair) * (256 - w) + ((b >> 8) & pair) * w;
+        return (rb & pair) | (ga & ~pair);
+    }
+
+    private static double Ease(double value, double from, double to)
+    {
+        double x = Math.Clamp((value - from) / (to - from), 0, 1);
+        return x * x * (3 - 2 * x);
+    }
+
+    private static double Pulse(double t, double rise, double hold, double fall)
+        => Ease(t, 0, rise) * Ease(t, hold + fall, hold);
+
+    private static double Zone(double x, double y, double cx, double cy, double w, double h)
+    {
+        double u = (x - cx) / w, v = (y - cy) / h;
+        return Ease(u * u + v * v, 1, .08);
+    }
+}
