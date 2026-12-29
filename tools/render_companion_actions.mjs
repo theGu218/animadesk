@@ -1,4 +1,4 @@
-// 在仓库根目录运行 node tools/render_companion_actions.mjs [sleep|study]。
+// 在仓库根目录运行 node tools/render_companion_actions.mjs [sleep|study|preview]。
 // 输入和输出均为角色私有 PNG。仅制作图集时需要 FFmpeg，WPF 运行时只读图集。
 import { execFileSync } from 'node:child_process';
 const root = 'characters/gpt-dragon/animations/';
@@ -308,6 +308,135 @@ function studyFrames(){
   sheet('coding',8,typing);
 }
 
+// 两种摸头姿势的动作草稿。只读原图和阅读图集，预览不改角色清单。
+// 头颈、肩膀、翅膀、尾巴各有延迟，鞋底固定。只在眼皮区域切换闭眼原画。
+function gestureRig() {
+  const stand=read('../spritesheet',W*3,H,'crop=1152:416:0:0');
+  const reading=read('reading',8*W,7*H);
+  function take(atlas,i){
+    const x=i*W%atlas.w, y=floor(i*W/atlas.w)*H, pixels=Buffer.alloc(W*H*4);
+    for(let j=0;j<H;j++){
+      const start=((y+j)*atlas.w+x)*4;
+      atlas.pixels.copy(pixels,4*W*j,start,start+4*W);
+    }
+    return {w:W,h:H,pixels};
+  }
+  const still=sequence(3,i=>take(stand,i));
+  const pages=sequence(36,i=>take(reading,20+i));
+  function face(original,reading,closed,warmth){
+    const pixels=Buffer.from(original.pixels);
+    const level=round(closed*2);
+    const eyes=reading?pages[level===1?15:17]:still[level];
+    for(let y=170;y<221;y++)for(let x=119;x<=248;x++){
+      const i=4*(y*W+x);
+      if(level && y>174 && y<207 && x>131 && x<235){
+        const alpha=ease(y,174,182)*ease(y,207,201)*ease(x,131,137)*ease(x,235,230);
+        for(let c=0;c<3;c++) pixels[i+c]=round(lerp(pixels[i+c],eyes.pixels[i+c],alpha));
+      }
+      const flush=zone(x,y,x<183?151:217,reading?209:205,16,6);
+      if(flush>0)mix(pixels,i,[253,135,158],flush*warmth*.45);
+    }
+    return {w:W,h:H,pixels};
+  }
+  return (time,reading)=>{
+    const t=time-(reading?3.85:1.65);
+    const pulse=(s,rise,hold,fall)=>ease(s,0,rise)*ease(s,hold+fall,hold);
+    const pet=s=>pulse(s,.47,1.28,.63);
+    const bow=pet(t), settle=pet(t-.11);
+    const warm=pulse(t,.4,1.51,.72);
+    const turn=reading?clamp((time-6.42)/.84):0;
+    // 阅读受到抚摸时停在当前行，松手后接着往下读。
+    const clock=time-clamp(t,0,2);
+    const page=turn>0&&turn<1 ? 20+floor(turn*16) : round(7-7*cos(2*PI*clock/6));
+    const blink=max(pulse(t-.07,.15,1.16,.24),pulse(time-(reading ? .79 : 6.03),.09,.15,.1));
+    const tex=face(reading?pages[page]:still[0],reading,blink,warm);
+    const breath=sin(PI*time/2), side=reading?-1:1;
+    const stretch=reading?0:pulse(time-4.25,.83,1.04,.98);
+    const wing=1.2*sin(PI*time+.25)+11*stretch-6*pet(t-.16);
+    const trail=sin(PI*time/2-.9)*4+9*sin(2*PI*(t-.15))*pet(t-.23);
+    const lean=side*(.113*bow+.029*pet(t-.24)*sin(PI*2.15*(t-.22)));
+    return skin(empty(),tex,(x,y)=>{
+      const head=ease(y,reading?250:254,201);
+      const body=ease(y,reading?358:378,244);
+      const [u,v]=swivel(x,y,184,224,head*lean);
+      const tail=zone(x,y,reading?304:296,reading?363:346,61,70);
+      const ear=zone(x,y,x<186?113:261,177,26,21);
+      const loose=zone(x,y,x<186?99:274,227,42,60);
+      const dir=x<186?-1:1;
+      const feathers=zone(x,y,x<186?66:313,268,61,42);
+      const hands=zone(x,y,x<186?129:247,304,34,37);
+      const lap=reading?ease(y,223,245)*ease(y,336,293)*ease(Math.abs(x-184),99,71):0;
+      const nuzzle=sin(PI*2.15*(t-.12))*pet(t-.12);
+      const shrug=pet(t-.18);
+      const dx=side*(4*bow+1.75*nuzzle)*head+trail*.77*tail+
+        dir*wing*.57*feathers+side*(settle-bow)*7*loose-dir*hands*shrug*(reading?0:4);
+      const dy=-2.3*breath*body+8*bow*head+1.8*nuzzle*head-
+        wing*feathers-trail*tail-3.5*shrug*hands-2.8*ear*nuzzle+
+        lap*13*settle-.5*loose*trail;
+      return [u+dx,v+dy];
+    },3);
+  };
+}
+
+// 动图只是审阅用的回放。心形提示标记触摸时刻，不会烘焙进角色原画。
+async function previewGestures(){
+  const {spawn}=await import('node:child_process');
+  const {once}=await import('node:events');
+  const pose=gestureRig(), w=2*stride,h=2*(H+26),fps=24;
+  const bg=Buffer.alloc(w*h*3);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const u=(x%stride)/2-192, v=y/2;
+    const glow=clamp(1-(u*u+(v-195)**2)/83500);
+    const shadow=zone(u,v,0,411,112,8);
+    const i=(y*w+x)*3;
+    bg[i]=round(31+29*glow-17*shadow);
+    bg[i+1]=round(34+26*glow-17*shadow);
+    bg[i+2]=round(57+42*glow-17*shadow);
+  }
+  for(let n=0;n<82;n++){
+    const x=floor((n*.614213%1)*(w-22))+11, y=floor(((n+.75)*.72468%1)*(h-30))+15;
+    const r=n%6===1?8:3;
+    for(let v=-r;v<=r;v++)for(let u=-r;u<=r;u++){
+      const alpha=clamp(1-(Math.sqrt(Math.abs(u))+Math.sqrt(Math.abs(v)))**2/r);
+      mix(bg,((y+v)*w+x+u)*3,[224,219,253],alpha*.64);
+    }
+  }
+  const encoder=spawn(ff,['-v','error','-y','-f','rawvideo','-pix_fmt','rgb24',
+    '-video_size',w+'x'+h,'-framerate',String(fps),'-i','pipe:0','-filter_complex',
+    'scale=624:360:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff:reserve_transparent=0[p];'+
+    '[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle','-loop','0',
+    root+'../待机和摸头-动作草稿.gif'],{stdio:['pipe','ignore','inherit']});
+  const done=once(encoder,'close');
+  for(let n=0;n<8*fps;n++){
+    const time=n/fps, buf=Buffer.from(bg);
+    for(let panel=0;panel<2;panel++){
+      const pet=pose(time,panel===1);
+      for(let y=0;y<H*2;y++)for(let x=0;x<stride;x++){
+        const p=(y*stride+x)*4,a=pet[p+3]/255;
+        if(!a)continue;
+        const i=((y+18)*w+panel*stride+x)*3;
+        for(let c=0;c<3;c++)buf[i+c]=round(lerp(buf[i+c],pet[p+c],a));
+      }
+      const t=time-(panel?3.85:1.65);
+      if(t<=0||t>1.65)continue;
+      const s=ease(t,0,.24)*ease(t,1.65,1.12);
+      const cx=panel*stride+round(368+16*sin(3*t)),cy=round(98-33*t);
+      const r=round(21*s);
+      if(!r)continue;
+      for(let y=-2*r;y<=2*r;y++)for(let x=-2*r;x<=2*r;x++){
+        const u=x/r,v=-y/r;
+        if((u*u+v*v-1)**3-u*u*v**3>0)continue;
+        mix(buf,((cy+y)*w+cx+x)*3,[255,163,192],s*.93);
+      }
+    }
+    if(!encoder.stdin.write(buf))await once(encoder.stdin,'drain');
+  }
+  encoder.stdin.end();
+  if((await done)[0]!==0)throw Error('动作草稿生成失败');
+  console.log('待机和摸头草稿',8*fps,'帧');
+}
+
 const target=process.argv[2];
+if(target==='preview')await previewGestures();
 if(!target||target==='sleep')sleepFrames();
 if(!target||target==='study')studyFrames();
