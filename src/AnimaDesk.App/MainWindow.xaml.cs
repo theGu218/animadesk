@@ -68,6 +68,8 @@ public partial class MainWindow : Window
     private readonly MenuItem _menuLively;
     private readonly MenuItem _menuQuiet;
     private readonly Dictionary<ActivityFrequency, MenuItem> _frequencies = new();
+    private readonly Dictionary<ParkingMode, MenuItem> _parkingModes = new();
+    private readonly MenuItem _menuFly = new() { Header = "展翅飞去别处" };
     private readonly MenuItem _menuPerch;
     private readonly MenuItem _menuRandomFlight;
     private readonly MenuItem _menuGaze;
@@ -133,6 +135,7 @@ public partial class MainWindow : Window
         _trayService = new TrayIconService($"AnimaDesk - {_manifest.Name}", trayIcon);
         _trayService.ToggleVisibilityRequested += () => Dispatcher.Invoke(ToggleVisibility);
         _trayService.ToggleSleepRequested += () => Dispatcher.Invoke(ToggleSleep);
+        _trayService.ParkingChanged += value => Dispatcher.Invoke(() => SetParkingMode(value));
         _trayService.FrequencyChanged += value => Dispatcher.Invoke(() => SetFrequency(value));
         _trayService.ModeChanged += mode => Dispatcher.Invoke(() => SetCompanionMode(mode));
         _trayService.WindowPerchToggled += enabled => Dispatcher.Invoke(() => SetWindowPerch(enabled));
@@ -177,8 +180,11 @@ public partial class MainWindow : Window
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
         _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, _settings.WindowPerchEnabled);
-        // 初始尚未绑定平台，复用轻放判定吸附近处的落脚点，记忆位置在空白处时保持原位。
-        _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
+        // 先恢复停放方式，避免启动时自动吸到记忆位置附近的窗沿。
+        if (_settings.Parking == ParkingMode.StandInPlace)
+            _brain.SetParkingMode(_settings.Parking, _lastWorld, _settings.WindowPerchEnabled);
+        else
+            _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
         _brain.SetFrequency(_settings.Frequency);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
@@ -612,9 +618,8 @@ public partial class MainWindow : Window
             actionRoot.Items.Add(MakeActionItem("捧书看书", PetActionState.ReadBook));
         if (_slicer.AvailableAnimations.Contains(PetActionState.Coding))
             actionRoot.Items.Add(MakeActionItem("认真写代码", PetActionState.Coding));
-        var fly = new MenuItem { Header = "展翅飞去别处" };
-        fly.Click += (_, _) => FlyElsewhere();
-        actionRoot.Items.Add(fly);
+        _menuFly.Click += (_, _) => FlyElsewhere();
+        actionRoot.Items.Add(_menuFly);
         actionRoot.Items.Add(new Separator());
         actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));
 
@@ -631,6 +636,16 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(lively);
         menu.Items.Add(quiet);
+        var parkingMenu = new MenuItem { Header = "停放模式" };
+        foreach (var (mode, label) in TrayIconService.ParkingOptions)
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true };
+            item.Click += (_, _) => SetParkingMode(mode);
+            _parkingModes.Add(mode, item);
+            parkingMenu.Items.Add(item);
+        }
+        menu.Items.Add(parkingMenu);
+
         var frequencyMenu = new MenuItem { Header = "活跃频率" };
         foreach (var (frequency, label) in TrayIconService.FrequencyOptions)
         {
@@ -755,8 +770,12 @@ public partial class MainWindow : Window
         _menuQuiet.IsChecked = _settings.Mode == CompanionMode.Quiet;
         foreach (var (frequency, item) in _frequencies)
             item.IsChecked = frequency == _settings.Frequency;
-        _menuPerch.IsChecked = _settings.WindowPerchEnabled;
-        _menuRandomFlight.IsChecked = _settings.AllowRandomFlight;
+        foreach (var (mode, item) in _parkingModes)
+            item.IsChecked = mode == _settings.Parking;
+        bool free = _settings.Parking == ParkingMode.FreeHover;
+        _menuFly.IsEnabled = _menuPerch.IsEnabled = _menuRandomFlight.IsEnabled = free;
+        _menuPerch.IsChecked = free && _settings.WindowPerchEnabled;
+        _menuRandomFlight.IsChecked = free && _settings.AllowRandomFlight;
         _menuGaze.IsChecked = _settings.GazeFollowEnabled;
         _menuClickThrough.IsChecked = _settings.ClickThroughEnabled;
 
@@ -765,6 +784,20 @@ public partial class MainWindow : Window
         _menuScaleLarge.IsChecked = Math.Abs(_settings.Scale - 1.35) < 0.05;
 
         _trayService.SyncState(_settings, IsVisible, sleeping);
+    }
+
+    private void SetParkingMode(ParkingMode mode)
+    {
+        if (mode != _settings.Parking && _brain is not null)
+        {
+            ResetIdleEffects();
+            CaptureWorld();
+            _settings.Parking = mode;
+            _brain.SetParkingMode(mode, _lastWorld, _settings.WindowPerchEnabled);
+            MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
+            SavePosition();
+        }
+        SyncMenus();
     }
 
     private void SetFrequency(ActivityFrequency value)

@@ -10,6 +10,13 @@ namespace AnimaDesk.App.Services;
 /// </summary>
 internal sealed class TrayIconService : IDisposable
 {
+    internal static readonly (ParkingMode Mode, string Label)[] ParkingOptions =
+    [
+        (ParkingMode.FreeHover, "自由悬停"),
+        (ParkingMode.StandInPlace, "原地站立")
+    ];
+    private readonly Dictionary<ParkingMode, Forms.ToolStripMenuItem> _parkingModes = new();
+
     internal static readonly (ActivityFrequency Frequency, string Label)[] FrequencyOptions =
     [
         (ActivityFrequency.Relaxed, "佛系（35–70 秒）"),
@@ -37,6 +44,7 @@ internal sealed class TrayIconService : IDisposable
     public event Action? ToggleVisibilityRequested;
     public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
+    public event Action<ParkingMode>? ParkingChanged;
     public event Action<ActivityFrequency>? FrequencyChanged;
     public event Action<bool>? WindowPerchToggled;
     public event Action<bool>? RandomFlightToggled;
@@ -56,6 +64,14 @@ internal sealed class TrayIconService : IDisposable
 
         _livelyItem = new Forms.ToolStripMenuItem("活泼自由模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Lively));
         _quietItem = new Forms.ToolStripMenuItem("安静陪伴模式", null, (_, _) => ModeChanged?.Invoke(CompanionMode.Quiet));
+
+        var parkingMenu = new Forms.ToolStripMenuItem("停放模式");
+        foreach (var (mode, label) in ParkingOptions)
+        {
+            var item = new Forms.ToolStripMenuItem(label, null, (_, _) => ParkingChanged?.Invoke(mode));
+            _parkingModes.Add(mode, item);
+            parkingMenu.DropDownItems.Add(item);
+        }
 
         var frequencyMenu = new Forms.ToolStripMenuItem("活跃频率");
         foreach (var (frequency, label) in FrequencyOptions)
@@ -92,6 +108,7 @@ internal sealed class TrayIconService : IDisposable
             new Forms.ToolStripSeparator(),
             _livelyItem,
             _quietItem,
+            parkingMenu,
             frequencyMenu,
             new Forms.ToolStripSeparator(),
             _perchItem,
@@ -139,8 +156,12 @@ internal sealed class TrayIconService : IDisposable
         _quietItem.Checked = settings.Mode == CompanionMode.Quiet;
         foreach (var (frequency, item) in _frequencies)
             item.Checked = frequency == settings.Frequency;
-        _perchItem.Checked = settings.WindowPerchEnabled;
-        _randomFlightItem.Checked = settings.AllowRandomFlight;
+        foreach (var (mode, item) in _parkingModes)
+            item.Checked = mode == settings.Parking;
+        bool free = settings.Parking == ParkingMode.FreeHover;
+        _perchItem.Enabled = _randomFlightItem.Enabled = free;
+        _perchItem.Checked = free && settings.WindowPerchEnabled;
+        _randomFlightItem.Checked = free && settings.AllowRandomFlight;
         _gazeItem.Checked = settings.GazeFollowEnabled;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 
