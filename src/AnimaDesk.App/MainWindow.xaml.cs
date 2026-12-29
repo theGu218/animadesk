@@ -282,6 +282,8 @@ public partial class MainWindow : Window
         if (_dpiChanged)
             SyncPhysicalSize();
 
+        // 先结束上一帧的动作，让互动完成回调在本帧就能恢复悬停，避免闪过站立帧。
+        _player.Advance(deltaMs);
         var prevPhase = _brain.Phase;
         var step = _brain.Step(
             deltaMs,
@@ -300,19 +302,7 @@ public partial class MainWindow : Window
         {
             _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
         }
-        else if (step.Phase == PetBehaviorPhase.Fall &&
-                 _player.CurrentState is PetActionState.DragHover or PetActionState.Fly)
-        {
-            _player.Play(PetActionState.Idle);
-        }
-        else if (step.Phase is PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly or PetBehaviorPhase.Dragged &&
-                 _player.CurrentState is not (PetActionState.Fly or PetActionState.DragHover))
-        {
-            _player.Play(_slicer.AvailableAnimations.Contains(PetActionState.Fly)
-                ? PetActionState.Fly : PetActionState.DragHover);
-        }
 
-        _player.Advance(deltaMs);
         var frameToRender = _player.CurrentFrameRef;
 
         bool idle = !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;

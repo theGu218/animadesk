@@ -1288,6 +1288,33 @@ public static class Program
             Eq(PetActionState.Idle, Tick().RequestedAnimation, "未安装飞行图的角色回退待机");
         });
 
+        Run("甩出时已展开的龙翼不断帧，缺飞行图时由大脑发出收翅和接住请求", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            foreach (bool hasFly in new[] { true, false })
+            {
+                var animations = new HashSet<PetActionState> { PetActionState.Idle, PetActionState.DragHover };
+                if (hasFly) animations.Add(PetActionState.Fly);
+                var b = NewBrain();
+                BehaviorStepResult Tick() => b.Step(16, world, CompanionMode.Lively, true, false, animations);
+                b.BeginDrag(1200, 60);
+                Eq(hasFly ? PetActionState.Fly : PetActionState.DragHover, Tick().RequestedAnimation, "拖拽");
+                b.UpdateDrag(1210, 60, 500, 0);
+                b.EndDrag(world, true);
+                var step = Tick();
+                Eq(PetBehaviorPhase.Fall, step.Phase, "甩出后先下落");
+                Eq<PetActionState?>(hasFly ? null : PetActionState.Idle, step.RequestedAnimation, "下落时只收起旧图");
+                for (int i = 0; i < 100 && step.Phase == PetBehaviorPhase.Fall; i++)
+                {
+                    step = Tick();
+                    if (step.Phase == PetBehaviorPhase.Fall)
+                        True(step.RequestedAnimation is null, "下落时不重播");
+                }
+                Eq(PetBehaviorPhase.WingCatch, step.Phase, "展开龙翼接住");
+                Eq<PetActionState?>(hasFly ? null : PetActionState.DragHover, step.RequestedAnimation, "新图持续振翅，旧图重新展开");
+            }
+        });
+
         Run("同高飞行不再拱起，斜向滑翔全程无反向跳跃", () =>
         {
             var world = MakeSingleWorld(out var floor, out var window);

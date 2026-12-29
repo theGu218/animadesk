@@ -369,7 +369,11 @@ public sealed class AutonomousPetBrain
             PetBehaviorPhase.Sleep => PetActionState.Sleep,
             PetBehaviorPhase.Sit => PetActionState.SitDangle,
             PetBehaviorPhase.Activity => _activityState,
-            _ => null // Fall 保持当前动画，进入 WingCatch 时再展开龙翼
+            // 甩出时延续已展开的振翅循环。失足、旧版拖拽图下落时先收翅，接住时再展开。
+            PetBehaviorPhase.Fall when _currentAnim == PetActionState.Fly &&
+                _availableAnimations?.Contains(PetActionState.Fly) == true => PetActionState.Fly,
+            PetBehaviorPhase.Fall => PetActionState.Idle,
+            _ => null
         };
 
         if (desired is PetActionState anim && anim != _currentAnim)
