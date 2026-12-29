@@ -1,0 +1,188 @@
+<Window x:Class="AnimaDesk.App.SettingsWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AnimaDesk  ·  设置中心" Width="732" Height="596" MinWidth="682" MinHeight="420"
+        WindowStartupLocation="CenterScreen" Background="White" Foreground="#302F40"
+        FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Accent" Color="#69519B"/>
+        <SolidColorBrush x:Key="Line" Color="#E5E4ED"/>
+        <Style TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Foreground" Value="#565368"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Box" CornerRadius="8" BorderThickness="1" Background="White"
+                                BorderBrush="{StaticResource Line}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#F8F6FD"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#F0EBFB"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#C5B5EA"/>
+                                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#302F40"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <DockPanel Background="Transparent">
+                            <Border x:Name="Track" DockPanel.Dock="Right" Width="38" Height="22"
+                                    CornerRadius="11" Background="#BBBAC8">
+                                <Ellipse x:Name="Dot" Fill="White" Width="16" Height="16"
+                                         Margin="3" HorizontalAlignment="Left"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#866ABA"/>
+                                <Setter TargetName="Dot" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.52"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Width" Value="68"/>
+            <Setter Property="Height" Value="31"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="BorderBrush" Value="#C5B5EA"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="#6C697F"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="LineHeight" Value="19"/>
+        </Style>
+        <Style x:Key="Rule" TargetType="Border">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="0,16"/>
+            <Setter Property="Background" Value="{StaticResource Line}"/>
+        </Style>
+    </Window.Resources>
+    <Grid Background="White">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="172"/>
+            <ColumnDefinition/>
+        </Grid.ColumnDefinitions>
+        <Border Background="#F9F9FD" BorderThickness="0,0,1,0" BorderBrush="{StaticResource Line}">
+            <DockPanel Margin="16,22">
+                <TextBlock DockPanel.Dock="Bottom" Text="AnimaDesk" FontFamily="Georgia" FontSize="17"
+                           Foreground="#80769D" HorizontalAlignment="Center"/>
+                <StackPanel>
+                    <Grid Height="128">
+                        <Ellipse Width="110" Height="110" Fill="#EFECF9"/>
+                        <Image x:Name="Portrait" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="✦" Foreground="#B8A4E3" FontSize="18" Margin="8,13"/>
+                        <TextBlock Text="✧" Foreground="#9480BD" FontSize="21" Margin="0,0,5,17"
+                                   HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+                    </Grid>
+                    <TextBlock x:Name="PetName" FontSize="17" FontWeight="SemiBold"
+                               Margin="0,8,0,26" HorizontalAlignment="Center"/>
+                    <RadioButton x:Name="BehaviorTab" GroupName="Page" Content="行为偏好" IsChecked="True"/>
+                    <RadioButton x:Name="GeneralTab" GroupName="Page" Content="常规" Margin="2,9"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Line}" Padding="30,12">
+                <DockPanel>
+                    <Button x:Name="ResetPage" Content="恢复本页默认" DockPanel.Dock="Right"
+                            FontSize="13" Foreground="{StaticResource Accent}" Cursor="Hand"
+                            Background="White" Padding="12,5" BorderBrush="{StaticResource Line}"/>
+                    <TextBlock x:Name="SaveHint" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="30,23,30,16">
+                    <TextBlock x:Name="PageTitle" FontSize="23" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Summary" Margin="0,6,0,20" Style="{StaticResource Hint}"/>
+                    <StackPanel x:Name="Behavior">
+                        <DockPanel>
+                            <UniformGrid Columns="2" Width="274" DockPanel.Dock="Right">
+                                <RadioButton x:Name="Lively" GroupName="Mode" Content="活泼自由"/>
+                                <RadioButton x:Name="Quiet" GroupName="Mode" Content="安静陪伴"/>
+                            </UniformGrid>
+                            <TextBlock Text="陪伴模式" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DockPanel Margin="0,11,0,0">
+                            <UniformGrid Columns="2" Width="274" DockPanel.Dock="Right">
+                                <RadioButton x:Name="Hover" GroupName="Parking" Content="自由悬停"/>
+                                <RadioButton x:Name="Stand" GroupName="Parking" Content="原地站立"/>
+                            </UniformGrid>
+                            <TextBlock Text="停放方式" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Rule}"/>
+                        <DockPanel>
+                            <TextBlock x:Name="Duration" DockPanel.Dock="Right" Foreground="{StaticResource Accent}"/>
+                            <TextBlock Text="活跃频率"/>
+                        </DockPanel>
+                        <UniformGrid Columns="5" Margin="-2,11,-2,9">
+                            <RadioButton x:Name="Relaxed" GroupName="Frequency" Content="佛系"/>
+                            <RadioButton x:Name="Moderate" GroupName="Frequency" Content="适中"/>
+                            <RadioButton x:Name="Energetic" GroupName="Frequency" Content="活泼"/>
+                            <RadioButton x:Name="VeryEnergetic" GroupName="Frequency" Content="非常活泼"/>
+                            <RadioButton x:Name="Custom" GroupName="Frequency" Content="自定义"/>
+                        </UniformGrid>
+                        <StackPanel x:Name="RangeBox" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+                                <TextBlock Text="最短" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                <TextBox x:Name="MinSeconds" AutomationProperties.Name="最短等待秒数"/>
+                                <TextBlock Text="秒     最长" VerticalAlignment="Center" Margin="7,0,9,0"/>
+                                <TextBox x:Name="MaxSeconds" AutomationProperties.Name="最长等待秒数"/>
+                                <TextBlock Text="秒" VerticalAlignment="Center" Margin="7,0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="RangeError" Style="{StaticResource Hint}" Foreground="#AD354C"/>
+                        </StackPanel>
+                        <TextBlock x:Name="WaitHint" Style="{StaticResource Hint}"/>
+                        <Border Style="{StaticResource Rule}" Margin="0,14,0,8"/>
+                        <CheckBox x:Name="Perch" Content="允许停在窗口上沿"/>
+                        <CheckBox x:Name="Flight"/>
+                        <TextBlock x:Name="FlightHint" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                    <StackPanel x:Name="General" Visibility="Collapsed">
+                        <DockPanel>
+                            <TextBlock x:Name="Percent" DockPanel.Dock="Right" Foreground="{StaticResource Accent}"/>
+                            <TextBlock Text="角色大小"/>
+                        </DockPanel>
+                        <Slider x:Name="SizeSlider" Minimum="50" Maximum="200" TickFrequency="5"
+                                IsSnapToTickEnabled="True" Margin="0,12" AutomationProperties.Name="角色大小百分比"/>
+                        <TextBlock Text="可调至 50%～200%。也可以按住 Ctrl，在桌宠上滚动鼠标滚轮。" Style="{StaticResource Hint}"/>
+                        <Border Style="{StaticResource Rule}"/>
+                        <CheckBox x:Name="Gaze" Content="眼神跟随鼠标"/>
+                        <CheckBox x:Name="Through" Content="鼠标穿透"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="开启后，鼠标会直接点击她身后的窗口。右键系统托盘里的小龙图标，取消勾选“鼠标穿透”即可恢复互动。"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -5,7 +5,7 @@ using Forms = System.Windows.Forms;
 namespace AnimaDesk.App.Services;
 
 /// <summary>
-/// 右下角系统托盘服务：提供隐藏恢复、睡眠控制、允许乱飞/停窗开关、取消鼠标穿透、模式与缩放切换及退出入口。
+/// 右下角系统托盘提供设置入口、快捷模式、显示和鼠标穿透恢复。
 /// 退出时彻底释放 NotifyIcon 与 Icon 资源，防止托盘残留死图标。
 /// </summary>
 internal sealed class TrayIconService : IDisposable
@@ -20,19 +20,28 @@ internal sealed class TrayIconService : IDisposable
 
     private readonly Dictionary<ParkingMode, Forms.ToolStripMenuItem> _parkingModes = new();
 
-    internal static readonly (ActivityFrequency Frequency, string Label)[] FrequencyOptions =
+    private static readonly (ActivityFrequency Frequency, string Name, string Time)[] Presets =
     [
-        (ActivityFrequency.Relaxed, "佛系（35–70 秒）"),
-        (ActivityFrequency.Moderate, "适中（18–35 秒）"),
-        (ActivityFrequency.Energetic, "活泼（8–15 秒）"),
-        (ActivityFrequency.VeryEnergetic, "非常活泼（3–6 秒）"),
-        (ActivityFrequency.Custom, "自定义")
+        (ActivityFrequency.Relaxed, "佛系", "35–70 秒"),
+        (ActivityFrequency.Moderate, "适中", "18–35 秒"),
+        (ActivityFrequency.Energetic, "活泼", "8–15 秒"),
+        (ActivityFrequency.VeryEnergetic, "非常活泼", "3–6 秒"),
+        (ActivityFrequency.Custom, "自定义", "")
     ];
 
-    internal static string CustomFrequencyLabel(PetSettings settings)
+    internal static IEnumerable<(ActivityFrequency Frequency, string Label)> FrequencyOptions =>
+        Presets.Select(p => (p.Frequency, p.Time.Length > 0 ? $"{p.Name}（{p.Time}）" : p.Name));
+
+    internal static string IntervalLabel(PetSettings settings)
+        => settings.Frequency != ActivityFrequency.Custom
+            ? Presets.First(p => p.Frequency == settings.Frequency).Time : CustomRange(settings);
+
+    private static string CustomRange(PetSettings settings)
         => settings.CustomIdleMinSeconds == settings.CustomIdleMaxSeconds
-            ? $"自定义（{settings.CustomIdleMinSeconds} 秒）"
-            : $"自定义（{settings.CustomIdleMinSeconds}–{settings.CustomIdleMaxSeconds} 秒）";
+            ? $"{settings.CustomIdleMinSeconds} 秒"
+            : $"{settings.CustomIdleMinSeconds}–{settings.CustomIdleMaxSeconds} 秒";
+
+    internal static string CustomFrequencyLabel(PetSettings settings) => $"自定义（{CustomRange(settings)}）";
 
     private readonly Dictionary<ActivityFrequency, Forms.ToolStripMenuItem> _frequencies = new();
     private readonly Forms.NotifyIcon _notifyIcon;
@@ -44,9 +53,6 @@ internal sealed class TrayIconService : IDisposable
     private readonly Forms.ToolStripMenuItem _sleepItem;
     private readonly Forms.ToolStripMenuItem _livelyItem;
     private readonly Forms.ToolStripMenuItem _quietItem;
-    private readonly Forms.ToolStripMenuItem _perchItem;
-    private readonly Forms.ToolStripMenuItem _randomFlightItem;
-    private readonly Forms.ToolStripMenuItem _gazeItem;
     private readonly Forms.ToolStripMenuItem _clickThroughItem;
     private readonly Forms.ToolStripMenuItem _scaleSmallItem;
     private readonly Forms.ToolStripMenuItem _scaleMediumItem;
@@ -54,13 +60,11 @@ internal sealed class TrayIconService : IDisposable
 
     public event Action? ToggleVisibilityRequested;
     public event Action? RecallRequested;
+    public event Action? SettingsRequested;
     public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
     public event Action<ParkingMode>? ParkingChanged;
     public event Action<ActivityFrequency>? FrequencyChanged;
-    public event Action<bool>? WindowPerchToggled;
-    public event Action<bool>? RandomFlightToggled;
-    public event Action<bool>? GazeFollowToggled;
     public event Action<bool>? ClickThroughToggled;
     public event Action<double>? ScaleSelected;
     public event Action? OpenChatRequested;
@@ -93,15 +97,6 @@ internal sealed class TrayIconService : IDisposable
             frequencyMenu.DropDownItems.Add(item);
         }
 
-        _perchItem = new Forms.ToolStripMenuItem("允许停在窗口上沿") { CheckOnClick = true };
-        _perchItem.Click += (_, _) => WindowPerchToggled?.Invoke(_perchItem.Checked);
-
-        _randomFlightItem = new Forms.ToolStripMenuItem(FlightLabel(ParkingMode.FreeHover)) { CheckOnClick = true };
-        _randomFlightItem.Click += (_, _) => RandomFlightToggled?.Invoke(_randomFlightItem.Checked);
-
-        _gazeItem = new Forms.ToolStripMenuItem("眼神跟随鼠标") { CheckOnClick = true };
-        _gazeItem.Click += (_, _) => GazeFollowToggled?.Invoke(_gazeItem.Checked);
-
         _clickThroughItem = new Forms.ToolStripMenuItem("鼠标穿透（防误触）") { CheckOnClick = true };
         _clickThroughItem.Click += (_, _) => ClickThroughToggled?.Invoke(_clickThroughItem.Checked);
 
@@ -115,6 +110,7 @@ internal sealed class TrayIconService : IDisposable
         var exitItem = new Forms.ToolStripMenuItem("退出 AnimaDesk", null, (_, _) => ExitRequested?.Invoke());
 
         _menu.Items.AddRange([
+            new Forms.ToolStripMenuItem("设置中心", null, (_, _) => SettingsRequested?.Invoke()),
             _showHideItem,
             new Forms.ToolStripMenuItem("唤回主屏右下角", null, (_, _) => RecallRequested?.Invoke()),
             _sleepItem,
@@ -124,9 +120,6 @@ internal sealed class TrayIconService : IDisposable
             parkingMenu,
             frequencyMenu,
             new Forms.ToolStripSeparator(),
-            _perchItem,
-            _randomFlightItem,
-            _gazeItem,
             _clickThroughItem,
             scaleMenu,
             new Forms.ToolStripSeparator(),
@@ -172,10 +165,6 @@ internal sealed class TrayIconService : IDisposable
         _frequencies[ActivityFrequency.Custom].Text = CustomFrequencyLabel(settings);
         foreach (var (mode, item) in _parkingModes)
             item.Checked = mode == settings.Parking;
-        _perchItem.Checked = settings.WindowPerchEnabled;
-        _randomFlightItem.Text = FlightLabel(settings.Parking);
-        _randomFlightItem.Checked = settings.ActiveFlightPreference;
-        _gazeItem.Checked = settings.GazeFollowEnabled;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 
         _scaleSmallItem.Checked = Math.Abs(settings.Scale - 0.75) < 0.05;

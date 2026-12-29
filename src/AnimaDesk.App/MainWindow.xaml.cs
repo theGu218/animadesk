@@ -70,10 +70,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<ActivityFrequency, MenuItem> _frequencies = new();
     private readonly Dictionary<ParkingMode, MenuItem> _parkingModes = new();
     private readonly MenuItem _menuFly = new() { Header = "展翅飞去别处" };
-    private readonly MenuItem _menuPerch;
-    private readonly MenuItem _menuRandomFlight;
-    private readonly MenuItem _menuGaze;
-    private readonly MenuItem _menuClickThrough;
+    private SettingsWindow? _panel;
+    private bool _saveFailed;
     private readonly MenuItem _menuScaleSmall;
     private readonly MenuItem _menuScaleMedium;
     private readonly MenuItem _menuScaleLarge;
@@ -127,8 +125,8 @@ public partial class MainWindow : Window
         ApplyScale(_settings.Scale, anchorBottomCenter: false);
 
         // 初始化极简右键菜单
-        (_contextMenu, _menuSleep, _menuLively, _menuQuiet, _menuPerch, _menuRandomFlight, _menuGaze,
-            _menuClickThrough, _menuScaleSmall, _menuScaleMedium, _menuScaleLarge) = BuildContextMenu();
+        (_contextMenu, _menuSleep, _menuLively, _menuQuiet,
+            _menuScaleSmall, _menuScaleMedium, _menuScaleLarge) = BuildContextMenu();
 
         // 初始化系统托盘（使用小白龙正面头像）
         var trayIcon = _slicer.CreateTrayIcon(_manifest.NeutralFrame.ToCoord());
@@ -139,9 +137,7 @@ public partial class MainWindow : Window
         _trayService.ParkingChanged += value => Dispatcher.Invoke(() => SetParkingMode(value));
         _trayService.FrequencyChanged += value => Dispatcher.Invoke(() => SetFrequency(value));
         _trayService.ModeChanged += mode => Dispatcher.Invoke(() => SetCompanionMode(mode));
-        _trayService.WindowPerchToggled += enabled => Dispatcher.Invoke(() => SetWindowPerch(enabled));
-        _trayService.RandomFlightToggled += enabled => Dispatcher.Invoke(() => SetRandomFlight(enabled));
-        _trayService.GazeFollowToggled += enabled => Dispatcher.Invoke(() => SetGazeFollow(enabled));
+        _trayService.SettingsRequested += () => Dispatcher.Invoke(OpenSettings);
         _trayService.ClickThroughToggled += enabled => Dispatcher.Invoke(() => SetClickThrough(enabled));
         _trayService.ScaleSelected += scale => Dispatcher.Invoke(() => ChangeScaleAndSave(scale));
         _trayService.OpenChatRequested += () => Dispatcher.Invoke(OpenChatGpt);
@@ -584,7 +580,7 @@ public partial class MainWindow : Window
 
     #region 极简右键菜单与状态同步
 
-    private (ContextMenu, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem) BuildContextMenu()
+    private (ContextMenu, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem, MenuItem) BuildContextMenu()
     {
         var menu = new ContextMenu();
 
@@ -596,18 +592,6 @@ public partial class MainWindow : Window
 
         var quiet = new MenuItem { Header = "安静陪伴模式", IsCheckable = true };
         quiet.Click += (_, _) => SetCompanionMode(CompanionMode.Quiet);
-
-        var perch = new MenuItem { Header = "允许停在窗口上沿", IsCheckable = true };
-        perch.Click += (_, _) => SetWindowPerch(perch.IsChecked);
-
-        var randomFlight = new MenuItem { Header = TrayIconService.FlightLabel(_settings.Parking), IsCheckable = true };
-        randomFlight.Click += (_, _) => SetRandomFlight(randomFlight.IsChecked);
-
-        var gaze = new MenuItem { Header = "眼神跟随鼠标", IsCheckable = true };
-        gaze.Click += (_, _) => SetGazeFollow(gaze.IsChecked);
-
-        var clickThrough = new MenuItem { Header = "鼠标穿透（从托盘恢复）", IsCheckable = true };
-        clickThrough.Click += (_, _) => SetClickThrough(clickThrough.IsChecked);
 
         var scaleRoot = new MenuItem { Header = "调整大小（Ctrl+滚轮）" };
         var sSmall = new MenuItem { Header = "小 (75%)", IsCheckable = true };
@@ -640,8 +624,8 @@ public partial class MainWindow : Window
         actionRoot.Items.Add(new Separator());
         actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));
 
-        var openChat = new MenuItem { Header = "打开 ChatGPT" };
-        openChat.Click += (_, _) => OpenChatGpt();
+        var settings = new MenuItem { Header = "设置中心" };
+        settings.Click += (_, _) => OpenSettings();
 
         var hide = new MenuItem { Header = "隐藏到托盘" };
         hide.Click += (_, _) => ToggleVisibility();
@@ -649,10 +633,13 @@ public partial class MainWindow : Window
         var exit = new MenuItem { Header = "退出 AnimaDesk" };
         exit.Click += (_, _) => RequestExit();
 
+        menu.Items.Add(actionRoot);
         menu.Items.Add(sleep);
         menu.Items.Add(new Separator());
-        menu.Items.Add(lively);
-        menu.Items.Add(quiet);
+        var modeMenu = new MenuItem { Header = "陪伴模式" };
+        modeMenu.Items.Add(lively);
+        modeMenu.Items.Add(quiet);
+        menu.Items.Add(modeMenu);
         var parkingMenu = new MenuItem { Header = "停放模式" };
         foreach (var (mode, label) in TrayIconService.ParkingOptions)
         {
@@ -672,19 +659,13 @@ public partial class MainWindow : Window
             frequencyMenu.Items.Add(item);
         }
         menu.Items.Add(frequencyMenu);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(perch);
-        menu.Items.Add(randomFlight);
-        menu.Items.Add(gaze);
-        menu.Items.Add(clickThrough);
         menu.Items.Add(scaleRoot);
-        menu.Items.Add(actionRoot);
         menu.Items.Add(new Separator());
-        menu.Items.Add(openChat);
+        menu.Items.Add(settings);
         menu.Items.Add(hide);
         menu.Items.Add(exit);
 
-        return (menu, sleep, lively, quiet, perch, randomFlight, gaze, clickThrough, sSmall, sMid, sLarge);
+        return (menu, sleep, lively, quiet, sSmall, sMid, sLarge);
     }
 
     private void ResetIdleEffects()
@@ -790,17 +771,75 @@ public partial class MainWindow : Window
         _frequencies[ActivityFrequency.Custom].Header = TrayIconService.CustomFrequencyLabel(_settings);
         foreach (var (mode, item) in _parkingModes)
             item.IsChecked = mode == _settings.Parking;
-        _menuPerch.IsChecked = _settings.WindowPerchEnabled;
-        _menuRandomFlight.Header = TrayIconService.FlightLabel(_settings.Parking);
-        _menuRandomFlight.IsChecked = _settings.ActiveFlightPreference;
-        _menuGaze.IsChecked = _settings.GazeFollowEnabled;
-        _menuClickThrough.IsChecked = _settings.ClickThroughEnabled;
-
+        _panel?.Sync(_saveFailed);
         _menuScaleSmall.IsChecked = Math.Abs(_settings.Scale - 0.75) < 0.05;
         _menuScaleMedium.IsChecked = Math.Abs(_settings.Scale - 1.0) < 0.05;
         _menuScaleLarge.IsChecked = Math.Abs(_settings.Scale - 1.35) < 0.05;
 
         _trayService.SyncState(_settings, IsVisible, sleeping);
+    }
+
+    private void OpenSettings()
+    {
+        if (_cleanedUp) return;
+        if (_panel is not null)
+        {
+            if (_panel.WindowState == WindowState.Minimized) _panel.WindowState = WindowState.Normal;
+            if (_panel.ShowActivated) _panel.Activate();
+            return;
+        }
+
+        // 独立于桌宠的可见性和鼠标穿透状态。两种入口直接复用现有快捷设置逻辑。
+        var panel = new SettingsWindow(_settings, _slicer.GetFrame(_manifest.NeutralFrame.ToCoord()), _manifest.Name);
+        _panel = panel;
+        panel.Closed += (_, _) => _panel = null;
+        panel.Lively.Click += (_, _) => SetCompanionMode(CompanionMode.Lively);
+        panel.Quiet.Click += (_, _) => SetCompanionMode(CompanionMode.Quiet);
+        panel.Hover.Click += (_, _) => SetParkingMode(ParkingMode.FreeHover);
+        panel.Stand.Click += (_, _) => SetParkingMode(ParkingMode.StandInPlace);
+        panel.Perch.Click += (_, _) => SetWindowPerch(panel.Perch.IsChecked == true);
+        panel.Flight.Click += (_, _) => SetRandomFlight(panel.Flight.IsChecked == true);
+        panel.Gaze.Click += (_, _) => SetGazeFollow(panel.Gaze.IsChecked == true);
+        panel.Through.Click += (_, _) => SetClickThrough(panel.Through.IsChecked == true);
+        panel.ScaleChanged += ChangeScaleAndSave;
+        panel.FrequencyChanged += SetFrequency;
+        panel.ResetPage.Click += (_, _) => ResetSettingsPage(panel.GeneralTab.IsChecked == true);
+        panel.Sync(_saveFailed);
+        panel.Show();
+    }
+
+    private void ResetSettingsPage(bool general)
+    {
+        var defaults = new PetSettings();
+        if (general)
+        {
+            _settings.GazeFollowEnabled = defaults.GazeFollowEnabled;
+            _settings.ClickThroughEnabled = defaults.ClickThroughEnabled;
+            Win32WindowHelper.SetClickThrough(this, _settings.ClickThroughEnabled);
+            if (_settings.Scale != defaults.Scale)
+            {
+                ChangeScaleAndSave(defaults.Scale);
+                return;
+            }
+        }
+        else
+        {
+            _settings.Frequency = defaults.Frequency;
+            _settings.CustomIdleMinSeconds = defaults.CustomIdleMinSeconds;
+            _settings.CustomIdleMaxSeconds = defaults.CustomIdleMaxSeconds;
+            _brain?.SetFrequency(_settings);
+            _settings.Mode = defaults.Mode;
+            _settings.AllowRandomFlight = defaults.AllowRandomFlight;
+            _settings.AllowStandingFlight = defaults.AllowStandingFlight;
+            _settings.WindowPerchEnabled = defaults.WindowPerchEnabled;
+            if (_settings.Parking != defaults.Parking)
+            {
+                SetParkingMode(defaults.Parking);
+                return;
+            }
+        }
+        SaveSettingsSafe();
+        SyncMenus();
     }
 
     private void SetParkingMode(ParkingMode mode)
@@ -987,10 +1026,11 @@ public partial class MainWindow : Window
         try
         {
             _settingsStore.Save(_settings);
+            _saveFailed = false;
         }
         catch
         {
-            // 写盘失败不影响前台交互运行
+            _saveFailed = true;
         }
     }
 
@@ -1028,6 +1068,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _panel?.Close();
             _trayService.Dispose();
         }
     }
