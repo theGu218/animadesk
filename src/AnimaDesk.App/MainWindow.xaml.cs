@@ -134,6 +134,7 @@ public partial class MainWindow : Window
         var trayIcon = _slicer.CreateTrayIcon(_manifest.NeutralFrame.ToCoord());
         _trayService = new TrayIconService($"AnimaDesk - {_manifest.Name}", trayIcon);
         _trayService.ToggleVisibilityRequested += () => Dispatcher.Invoke(ToggleVisibility);
+        _trayService.RecallRequested += () => Dispatcher.Invoke(RecallToPrimary);
         _trayService.ToggleSleepRequested += () => Dispatcher.Invoke(ToggleSleep);
         _trayService.ParkingChanged += value => Dispatcher.Invoke(() => SetParkingMode(value));
         _trayService.FrequencyChanged += value => Dispatcher.Invoke(() => SetFrequency(value));
@@ -249,12 +250,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 首次启动或原显示器已断开时，回到主屏右下角。
+        PlaceOnPrimary();
+    }
+
+    private void PlaceOnPrimary()
+    {
+        double scale = Win32WindowHelper.SystemScale;
         var primary = System.Windows.Forms.Screen.PrimaryScreen ?? System.Windows.Forms.Screen.FromHandle(_selfHwnd);
         var workArea = primary.WorkingArea;
         var rect = ReadPhysicalBounds();
-        Win32WindowHelper.MovePhysical(this, workArea.Right - rect.Width - 60 * scale,
-            workArea.Bottom - rect.Height * AutonomousPetBrain.FootRatio);
+        Win32WindowHelper.MovePhysical(this, Math.Max(workArea.Left, workArea.Right - rect.Width - 60 * scale),
+            Math.Max(workArea.Top, workArea.Bottom - rect.Height * AutonomousPetBrain.FootRatio));
     }
 
     private bool IsReasonablyVisibleOnVirtualScreen(double left, double top)
@@ -905,6 +911,30 @@ public partial class MainWindow : Window
             UpdateDragPosition(_lastDragCursor);
         else
             MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
+    }
+
+    private void RecallToPrimary()
+    {
+        if (_cleanedUp || _brain is null || _isDragging) return;
+        bool sleeping = _brain.Phase == PetBehaviorPhase.Sleep;
+        if (!IsVisible) ToggleVisibility();
+
+        ResetIdleEffects();
+        _motionFeel.Reset();
+        ApplyMotionTransform(new MotionTransform(0, 0, 1, 1, 0));
+        PlaceOnPrimary();
+        // 跨屏时使用移动后的实际尺寸，避免沿用副屏缩放或吸回旧窗沿。
+        if (_dpiChanged) PlaceOnPrimary();
+        CaptureWorld();
+        var rect = ReadPhysicalBounds();
+        _lastPhysical = new WpfPoint(rect.Left, rect.Top);
+        _brain.BeginDrag(rect.Left, rect.Top);
+        _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, false);
+        _brain.EndDrag(_lastWorld, false);
+        if (sleeping) _brain.EnterSleep();
+        MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
+        SavePosition();
+        SyncMenus();
     }
 
     private void ToggleVisibility()

@@ -53,6 +53,7 @@ internal sealed class TrayIconService : IDisposable
     private readonly Forms.ToolStripMenuItem _scaleLargeItem;
 
     public event Action? ToggleVisibilityRequested;
+    public event Action? RecallRequested;
     public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
     public event Action<ParkingMode>? ParkingChanged;
@@ -115,6 +116,7 @@ internal sealed class TrayIconService : IDisposable
 
         _menu.Items.AddRange([
             _showHideItem,
+            new Forms.ToolStripMenuItem("唤回主屏右下角", null, (_, _) => RecallRequested?.Invoke()),
             _sleepItem,
             new Forms.ToolStripSeparator(),
             _livelyItem,
