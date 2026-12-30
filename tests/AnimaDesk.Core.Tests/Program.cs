@@ -1386,6 +1386,86 @@ public static class Program
             }
         });
 
+        // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。
+        static (List<int> Steps, List<int> Return) RecordWalkEnd(int direction, int distance, int dt, CompanionMood mood)
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var random = new ScriptedRandom(0, 0, 0, 0, (distance - 160) / 400.0, direction < 0 ? 0 : .75);
+            var b = new AutonomousPetBrain(800, 500, 230.0 * 384 / 416, 230, random) { RecordedWalkEnabled = true };
+            LandOn(b, floor, world, true, 960);
+            b.Personality.Update(new PetSettings(), mood == CompanionMood.Sleepy ? 1 : 12, 1000);
+            if (mood == CompanionMood.Content) b.Personality.Pat(1000);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void Tick(int ms) => b.Step(ms, world, CompanionMode.Lively, true, false, set);
+            for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick(16);
+            int start = direction < 0 ? 64 : 0;
+            Eq(start, b.RecordedWalkFrame ?? -1, "从对应方向的正面起步");
+            Near(distance, b.WalkRemaining, .01, "散步路程");
+
+            var steps = new List<int>();
+            var turn = new List<int>();
+            for (int ms = 0; ms < 9000 && b.Phase == PetBehaviorPhase.Walk; ms += dt)
+            {
+                int frame = (b.RecordedWalkFrame ?? -1) - start;
+                if (frame >= 32)
+                {
+                    if (steps.Count == 0 || steps[^1] != frame) steps.Add(frame);
+                }
+                else if (steps.Count > 0)
+                {
+                    Near(960 + direction * distance, b.Body.CenterX, .01, "回正时脚下不再移动");
+                    turn.Add(frame);
+                }
+                Tick(dt);
+            }
+            Eq(PetBehaviorPhase.Idle, b.Phase, "回正后恢复待机");
+            return (steps, turn);
+        }
+
+        Run("视频散步左右奇偶步都以循环首格接回正，途中仍交替换脚", () =>
+        {
+            foreach (int direction in new[] { -1, 1 })
+            foreach (int distance in new[] { 185, 208 })
+            foreach (int dt in new[] { 5, 16, 33, 100 })
+            foreach (var mood in new[] { CompanionMood.Calm, CompanionMood.Content, CompanionMood.Sleepy })
+            {
+                var (steps, turn) = RecordWalkEnd(direction, distance, dt, mood);
+                string label = $"方向 {direction}，路程 {distance}，{dt}ms，{mood}";
+                Eq(32, steps[^1], $"回正前落脚 {label}");
+                Eq(31, turn[0], $"回正从衔接格开始 {label}");
+                if (dt <= 16)
+                {
+                    True(steps.Contains(48), $"途中保留另一只支撑脚 {label}");
+                    Eq(distance == 185 ? 47 : 63, steps[^2], $"两种收步脚都走到交叠处 {label}");
+                }
+            }
+        });
+
+        Run("视频回正先站稳，分区换向不抢帧，收尾停在正面", () =>
+        {
+            foreach (int direction in new[] { -1, 1 })
+            {
+                var mood = direction < 0 ? CompanionMood.Calm : CompanionMood.Content;
+                var (_, turn) = RecordWalkEnd(direction, 185, 5, mood);
+                // 左行到达后 35ms 才有下一张 GIF 采样，不能直接略过衔接格。
+                Eq(31, turn[35 / 5], "停步时先稳住侧身");
+                True(turn.Count * 5 is >= 600 and <= 700, "回正在 600～700ms 内完成");
+                True(turn.TakeLast(6).All(f => f == 0), "接待机前至少 30ms 保持正面");
+                for (int i = 10; i < turn.Count; i++)
+                {
+                    int previous = turn[i - 10];
+                    if (previous is >= 13 and <= 20 or <= 5)
+                        True(previous - turn[i] <= 2, $"换向和收尾 50ms 内最多推进两格，实际 {previous} → {turn[i]}");
+                }
+
+                var (_, live) = RecordWalkEnd(direction, 185, 17, mood);
+                Eq(0, live[^1], "日常帧率完整回到正面");
+                for (int i = 1; i < live.Count; i++)
+                    True(live[i - 1] - live[i] is 0 or 1, "约 60Hz 不跳格、不反向");
+            }
+        });
+
         Run("转身、迈步和回正都允许直接托起，不残留散步画面", () =>
         {
             var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight, PetActionState.Fly);

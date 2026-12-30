@@ -66,6 +66,17 @@ public sealed class AutonomousPetBrain
     internal bool RecordedWalkEnabled { get; set; }
     // 每个方向 32 格转身、32 格步态。每半圈迈一步，走完整数步再回正。
     private const double WalkTurnMs = 600;
+    // 回正按原图格号倒序计时。两端缓入缓出，分区换向时减速，避免整段缓动反而加速中段。
+    private static int WalkReturnFrameMs(int frame) => frame switch
+    {
+        31 => 40, // 接住最后一步
+        30 => 22,
+        >= 11 and <= 20 => 25, // 包含左侧第 78 → 77 格
+        >= 1 and <= 4 => 25,   // 接回原画前放慢，50ms 内最多跨两格
+        0 => 33,
+        _ => 17
+    };
+    private static readonly int WalkReturnMs = Enumerable.Range(0, 32).Sum(WalkReturnFrameMs);
     private double _stepLength, _walkDistance;
     private double? _returnMs;
     internal int? RecordedWalkFrame
@@ -74,10 +85,23 @@ public sealed class AutonomousPetBrain
         {
             if (_phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
             int start = _walkDir > 0 ? 0 : 64;
-            double turn = _returnMs is double back ? WalkTurnMs - back : _walkMs;
-            if (turn < WalkTurnMs || _returnMs.HasValue)
-                return start + (int)Math.Clamp(turn * 32 / WalkTurnMs, 0, 31);
-            return start + 32 + (int)Math.Round(16 * _walkDistance / _stepLength) % 32;
+            if (_returnMs is double back)
+            {
+                for (int frame = 31; frame > 0; frame--)
+                {
+                    back -= WalkReturnFrameMs(frame);
+                    if (back < 0) return start + frame;
+                }
+                return start;
+            }
+            if (_walkMs < WalkTurnMs)
+                return start + (int)(_walkMs * 32 / WalkTurnMs);
+
+            int phase = (int)Math.Round(16 * _walkDistance / _stepLength) % 32;
+            // 回正首格只与循环第 0 格配准。奇数步在双脚交叠处从 15 收到 0，
+            // 仅替换终点这一格，途中换脚、困倦歇脚仍保留第 16 格。
+            if (phase == 16 && WalkRemaining < _stepLength / 16) phase = 0;
+            return start + 32 + phase;
         }
     }
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
@@ -718,7 +742,7 @@ public sealed class AutonomousPetBrain
         {
             _vx = _vy = 0;
             _returnMs = back + dt * 1000;
-            if (_returnMs >= WalkTurnMs) EnterIdle();
+            if (_returnMs >= WalkReturnMs) EnterIdle();
             return;
         }
         double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离
