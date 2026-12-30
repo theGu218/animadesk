@@ -1314,6 +1314,79 @@ public static class Program
     {
         Console.WriteLine("[SpriteTimelinePlayer]");
 
+        Run("视频散步先原地转身，按脚下距离循环，到达目标后站稳回正", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var world = MakeSingleWorld(out var floor, out _);
+            foreach (double height in new[] { 115.0, 230.0, 345.0 })
+            foreach (int dt in new[] { 16, 33, 100 })
+            {
+                var b = new AutonomousPetBrain(100, 100, height * .9, height, new ScriptedRandom())
+                    { RecordedWalkEnabled = true };
+                LandOn(b, floor, world, true, 900);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                void Tick() => b.Step(dt, world, CompanionMode.Lively, true, false, set);
+                for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick();
+                Eq(64, b.RecordedWalkFrame ?? -1, "左转从正面开始");
+                bool entered = false, returned = false;
+                int cycles = 0, previous = -1;
+                for (int ms = 0; ms < 9000 && b.Phase == PetBehaviorPhase.Walk; ms += dt)
+                {
+                    int index = b.RecordedWalkFrame ?? -1;
+                    True(index is >= 64 and < 128, "左行只使用左侧半张图集");
+                    if (index < 96)
+                    {
+                        Near(entered ? 740 : 900, b.Body.CenterX, .01, "转身不滑步");
+                        if (entered) returned = true;
+                    }
+                    else
+                    {
+                        True(!returned, "回正时不重启步态");
+                        if (previous > index + 16) cycles++;
+                        entered = true;
+                    }
+                    previous = index;
+                    Tick();
+                }
+                True(entered && returned && cycles > 0, "完整转身、迈步循环和回正");
+                Eq(PetBehaviorPhase.Idle, b.Phase, "回到待机");
+                True(b.RecordedWalkFrame == null, "结束后不残留步态");
+                Near(740, b.Body.CenterX, .01, "目标准确");
+            }
+        });
+
+        Run("转身、迈步和回正都允许直接托起，不残留散步画面", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight, PetActionState.Fly);
+            var world = MakeSingleWorld(out var floor, out _);
+            for (int stage = 0; stage < 3; stage++)
+            {
+                var b = new AutonomousPetBrain(100, 100, 192, 208, new ScriptedRandom())
+                    { RecordedWalkEnabled = true };
+                LandOn(b, floor, world, true, 900);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                bool reached = false;
+                for (int i = 0; i < 750; i++)
+                {
+                    b.Step(16, world, CompanionMode.Lively, true, false, set);
+                    if (b.RecordedWalkFrame is not int frame) continue;
+                    reached = stage switch
+                    {
+                        0 => frame is >= 70 and < 90 && b.WalkRemaining > 150,
+                        1 => frame >= 96 && b.WalkRemaining < 120,
+                        _ => frame is >= 70 and < 90 && b.WalkRemaining < .01
+                    };
+                    if (reached) break;
+                }
+                True(reached, $"到达拖拽测试阶段 {stage}");
+                b.BeginDrag(500, 180);
+                True(b.RecordedWalkFrame == null, "立即释放散步画面");
+                var step = b.Step(16, world, CompanionMode.Lively, true, false, set);
+                Eq(PetBehaviorPhase.Dragged, step.Phase, "保持托起");
+                True(b.RecordedWalkFrame == null, "托起期间不再走路");
+            }
+        });
+
         Run("三种步态按起步心情锁定，慵懒停留一次且双脚有支撑，掉帧仍到点", () =>
         {
             var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);

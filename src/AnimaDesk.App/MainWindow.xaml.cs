@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     private readonly SettingsStore _settingsStore;
     private readonly SpritesheetSlicer _slicer;
     private readonly Lazy<BitmapSource[]?> _stretchFrames;
+    private readonly BitmapSource[]? _walkFrames;
     private readonly SpriteTimelinePlayer _player;
     private readonly SpriteTimelinePlayer _flightEyes;
     private readonly GazeTracker _gazeTracker;
@@ -115,6 +116,9 @@ public partial class MainWindow : Window
 
         _slicer = new SpritesheetSlicer(spritesheetPath, _manifest);
         _stretchFrames = new(() => HasDragonRig ? _slicer.DragonClip("stretch-v1.png", 10, 10) : null);
+        if (HasDragonRig && _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
+            _slicer.AvailableAnimations.Contains(PetActionState.RunRight))
+            _walkFrames = _slicer.DragonClip("walk-v1.png", 16, 8);
         _motionFeel.FlightIncludesHover = _slicer.AvailableAnimations.Contains(PetActionState.Fly)
             && _manifest.Animations[PetActionState.Fly].BakedMotion;
         _player = new SpriteTimelinePlayer(_manifest);
@@ -190,6 +194,7 @@ public partial class MainWindow : Window
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
         _brain.DailyGesturesEnabled = HasDragonRig;
+        _brain.RecordedWalkEnabled = _walkFrames != null;
         if (HasDragonRig && _motionFeel.FlightIncludesHover &&
             _slicer.AvailableAnimations.Contains(PetActionState.Land))
         {
@@ -474,9 +479,11 @@ public partial class MainWindow : Window
         if (step.RequestedAnimation is { } walk)
         {
             _player.Play(walk, restartIfSame: step.RestartAnimation);
-            if (HasDragonRig) _player.AlignLastStep(_brain.WalkRemaining, _brain.Body.Height);
+            if (HasDragonRig && !_brain.RecordedWalkEnabled)
+                _player.AlignLastStep(_brain.WalkRemaining, _brain.Body.Height);
             return;
         }
+        if (_brain.RecordedWalkEnabled) return;
         // 只累计脚下走过的距离，不计窗沿平移和跨屏高度差。
         double distance = Math.Abs(step.VelocityX) * Math.Min(deltaMs, 100) / 1000;
         _player.Advance(SpriteTimelinePlayer.StrideTime(distance, _brain.Body.Height));
@@ -518,6 +525,11 @@ public partial class MainWindow : Window
         {
             int direction = _player.CurrentState == PetActionState.RunRight ? 1 : -1;
             _lastRenderedFrame = null;
+            if (_walkFrames != null && _brain.RecordedWalkFrame is int index)
+            {
+                SpriteImage.Source = _walkFrames[index];
+                return;
+            }
             if (HasDragonRig && _brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
                 look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)
                 SpriteImage.Source = Poses.Turn(_slicer.GetFrame(new GridCoord(0, 0)),

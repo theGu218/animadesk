@@ -60,6 +60,23 @@ public sealed class AutonomousPetBrain
     private double _walkTargetX;  // 散步目标中心 X
     internal const double TurnBackDistance = 5;  // 余下这段距离时收拢双脚，开始回正。
     internal double WalkRemaining => _phase == PetBehaviorPhase.Walk ? Math.Abs(_walkTargetX - CenterX) : 0;
+    internal bool RecordedWalkEnabled { get; set; }
+    // 每个方向 32 格转身、32 格步态。每半圈迈一步，走完整数步再回正。
+    private const double WalkTurnMs = 600;
+    private double _stepLength, _walkDistance;
+    private double? _returnMs;
+    internal int? RecordedWalkFrame
+    {
+        get
+        {
+            if (_phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
+            int start = _walkDir > 0 ? 0 : 64;
+            double turn = _returnMs is double back ? WalkTurnMs - back : _walkMs;
+            if (turn < WalkTurnMs || _returnMs.HasValue)
+                return start + (int)Math.Clamp(turn * 32 / WalkTurnMs, 0, 31);
+            return start + 32 + (int)Math.Round(16 * _walkDistance / _stepLength) % 32;
+        }
+    }
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
     internal double? TurnProgress
     {
@@ -683,6 +700,13 @@ public sealed class AutonomousPetBrain
         var s = perch.Value;
 
         _walkMs += dt * 1000.0;
+        if (_returnMs is double back)
+        {
+            _vx = _vy = 0;
+            _returnMs = back + dt * 1000;
+            if (_returnMs >= WalkTurnMs) EnterIdle();
+            return;
+        }
         double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离
         if (_walkMs < _resumeAtMs && remaining > 0)
         {
@@ -697,6 +721,7 @@ public sealed class AutonomousPetBrain
         double decel = Math.Clamp(leg / (_cruiseSpeed * WalkDecelMs / 1000), WalkMinSpeedRatio, 1);
         double speed = _cruiseSpeed * accel * decel;
         double move = Math.Min(speed * dt, leg) * _walkDir;
+        _walkDistance += Math.Abs(move);
         if (_stopRemaining != null && leg <= speed * dt)
         {
             _stopRemaining = null;
@@ -753,14 +778,14 @@ public sealed class AutonomousPetBrain
                 _left = c - _width * 0.5;
                 if (c <= s.Left + 0.5 || c >= s.Right - 0.5)
                 {
-                    EnterIdle(); // 窗口上沿走到边界停下
+                    FinishSteps(); // 窗口上沿走到边界停下
                     handled = true;
                 }
             }
 
             // 以本步开始时的剩余距离判定。中心换算为左上角再加回半宽会产生浮点尾差。
             if (!handled && remaining <= speed * dt)
-                EnterIdle();
+                FinishSteps();
         }
 
         _facingRight = _walkDir >= 0;
@@ -1039,12 +1064,20 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
     }
 
+    private void FinishSteps()
+    {
+        if (_stepLength <= 0) EnterIdle();
+        else _returnMs = 0;
+    }
+
     private void StartWalk(double targetX)
     {
         _walkTargetX = targetX;
         _walkDir = targetX >= CenterX ? +1 : -1;
         _facingRight = _walkDir >= 0;
         _walkMs = 0.0; // 重置起步加速计时
+        _returnMs = null;
+        _walkDistance = _stepLength = 0;
         _resumeAtMs = 0;
         _stopRemaining = null;
         _turnMs = _availableAnimations == null ? WalkAccelMs : 300;
@@ -1054,12 +1087,27 @@ public sealed class AutonomousPetBrain
             CompanionMood.Sleepy => 104,
             _ => WalkSpeed
         };
+        double distance = Math.Abs(_walkTargetX - CenterX);
+        if (RecordedWalkEnabled && _height > 0 && distance > 0)
+        {
+            // 两个支撑段的鞋底每帧后移中位数均为 4 像素，每步 16 帧。
+            double steps = Math.Max(1, Math.Round(distance / (64 * _height / 416)));
+            _stepLength = distance / steps;
+            _resumeAtMs = WalkTurnMs;
+            double stepMs = Personality.Mood switch
+            {
+                CompanionMood.Sleepy => 610,
+                CompanionMood.Calm => 495,
+                _ => 390
+            };
+            _cruiseSpeed = _stepLength * 1000 / stepMs;
+        }
         if (_availableAnimations != null && Personality.Mood == CompanionMood.Sleepy)
         {
             // 从终点的支撑脚反推整数个半步态周期。过短的路段不安排休息。
-            double distance = Math.Abs(targetX - CenterX);
-            double halfStride = 460 / SpriteTimelinePlayer.StrideTime(1, _height);
-            double stop = TurnBackDistance + Math.Round((distance * .5 - TurnBackDistance) / halfStride) * halfStride;
+            double halfStride = _stepLength > 0 ? _stepLength : 460 / SpriteTimelinePlayer.StrideTime(1, _height);
+            double margin = _stepLength > 0 ? 0 : TurnBackDistance;
+            double stop = margin + Math.Round((distance * .5 - margin) / halfStride) * halfStride;
             if (stop >= 48 && distance - stop >= 48) _stopRemaining = stop;
         }
         _phase = PetBehaviorPhase.Walk;

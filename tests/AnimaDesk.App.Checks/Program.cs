@@ -126,7 +126,7 @@ internal static partial class Program
     }
 
     private static void ExportPreview(System.Collections.Generic.List<BitmapSource>[] clips,
-        string[] names, int frameCount, string filename)
+        string[] names, int frameCount, string filename, double[]? walkOffsets = null)
     {
         var gif = new GifBitmapEncoder();
         var bg = new SolidColorBrush(Color.FromRgb(247, 247, 255));
@@ -141,12 +141,19 @@ internal static partial class Program
             using (var dc = canvas.RenderOpen())
             {
                 dc.DrawRectangle(bg, null, new Rect(0, 0, 720, 298));
-                for (int j = 0; j < 3; j++)
+                for (int j = 0; j < clips.Length; j++)
                 {
                     var clip = clips[j];
                     var label = new FormattedText(names[j], System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
                         FlowDirection.LeftToRight, new Typeface("Microsoft YaHei UI"), 15, ink, 1);
-                    dc.DrawImage(clip[Math.Clamp(i - 4, 0, clip.Count - 1)], new Rect(j * 240, 0, 240, 260));
+                    int index = Math.Clamp(i - 4, 0, clip.Count - 1);
+                    if (walkOffsets != null && j == 1)
+                    {
+                        dc.DrawImage(clip[index], new Rect(240 + walkOffsets[index], 0, 240, 260));
+                        dc.DrawText(label, new Point(480 - label.Width / 2, 264));
+                        continue;
+                    }
+                    dc.DrawImage(clip[index], new Rect(j * 240, 0, 240, 260));
                     dc.DrawText(label, new Point(j * 240 + (240 - label.Width) / 2, 264));
                 }
             }
@@ -357,6 +364,7 @@ internal static partial class Program
         var world = new WorldSnapshot([new ScreenRect(0, 0, 1920, 1040)], [floor]);
         var available = model.Animations.Keys.ToHashSet();
         var clips = new System.Collections.Generic.List<BitmapSource>[3];
+        var offsets = new System.Collections.Generic.List<double>[2];
         try
         {
             for (int c = 0; c < 3; c++)
@@ -365,6 +373,9 @@ internal static partial class Program
                 int direction = c == 0 ? -1 : 1;
                 int interval = c == 2 ? 25 : 50;
                 var brain = new AutonomousPetBrain(800, 500, height * 384 / 416, height, new Random(115));
+                var recorded = typeof(AutonomousPetBrain).GetProperty("RecordedWalkEnabled", flags)!;
+                Check(recorded.GetValue(saved) is true, "日用窗口必须启用双向行走图集");
+                recorded.SetValue(brain, true);
                 brainField.SetValue(pet, brain);
                 brain.ForceFlyTo(floor, 960);
                 for (int i = 0; i < 500 && brain.Phase != PetBehaviorPhase.Idle; i++)
@@ -373,24 +384,37 @@ internal static partial class Program
                 player.Play(PetActionState.Idle, true);
                 render.Invoke(pet, [player.CurrentFrameRef]);
                 clips[c] = new() { ((BitmapSource)sprite.Source).Clone() };
+                if (c < 2) offsets[c] = new() { direction < 0 ? 10 + 185 * 260 / height : 10 };
                 brain.Step(1, world, CompanionMode.Quiet, true, false, available);
                 var personality = typeof(AutonomousPetBrain).GetProperty("Personality", flags)!.GetValue(brain)!;
                 personality.GetType().GetMethod("Update", flags)!.Invoke(personality, [new PetSettings(), c == 2 ? 1 : 12, 1000L]);
                 if (c == 1) personality.GetType().GetMethod("Pat", flags)!.Invoke(personality, [1000L]);
                 startWalk.Invoke(brain, [960.0 + 185 * direction]);
-                bool checkedContact = false;
-                for (int ms = 5; ms <= 4000; ms += 5)
+                bool turned = false, moved = false, returned = false;
+                var used = new System.Collections.Generic.HashSet<int>();
+                for (int ms = 5; ms <= 7000; ms += 5)
                 {
                     var step = brain.Step(5, world, CompanionMode.Lively, true, false, available);
                     if (step.Phase == PetBehaviorPhase.Walk)
                     {
                         update.Invoke(pet, [step, 5.0]);
-                        double remaining = Math.Abs(960 + 185 * direction - step.Left - brain.Body.Width / 2);
-                        if (remaining is >= 3.25 and <= 6)
+                        render.Invoke(pet, [player.CurrentFrameRef]);
+                        Check(sprite.Source is CroppedBitmap, "新步态应直接播放透明帧");
+                        var rect = ((CroppedBitmap)sprite.Source).SourceRect;
+                        int frame = rect.Y / 416 * 16 + rect.X / 384 - (direction < 0 ? 64 : 0);
+                        Check(frame is >= 0 and < 64, "必须使用对应方向的图格");
+                        if (frame >= 32)
                         {
-                            checkedContact = true;
-                            Check(player.CurrentFrameIndex is 1 or 2 or 5 or 6,
-                                $"收步时需要站稳，当前为 {player.CurrentFrameIndex}，剩余 {remaining:F1} 像素");
+                            moved = true;
+                            used.Add(frame);
+                        }
+                        else
+                        {
+                            turned |= !moved;
+                            returned |= moved;
+                            double expectedX = 960 + (moved ? 185 * direction : 0);
+                            Check(Math.Abs(expectedX - step.Left - brain.Body.Width / 2) < .01,
+                                "原地转身和收步时窗口位置稳定");
                         }
                     }
                     else if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
@@ -403,10 +427,13 @@ internal static partial class Program
                         worst = Math.Max(worst, Math.Max(Math.Abs(actual.X - screenX), Math.Abs(actual.Y - screenY)));
                         render.Invoke(pet, [player.CurrentFrameRef]);
                         clips[c].Add(((BitmapSource)sprite.Source).Clone());
+                        if (c < 2)
+                            offsets[c].Add(offsets[c][0] + (step.Left + brain.Body.Width / 2 - 960) * 260 / height);
                     }
                     if (step.Phase == PetBehaviorPhase.Idle) break;
                 }
-                Check(checkedContact && brain.Phase == PetBehaviorPhase.Idle && player.CurrentState == PetActionState.Idle &&
+                Check(turned && moved && returned && used.Count == 32 &&
+                    brain.Phase == PetBehaviorPhase.Idle && player.CurrentState == PetActionState.Idle &&
                     clips[c].Count > 20, "散步应在原画站姿自然结束");
                 if (c == 2)
                 {
@@ -475,6 +502,15 @@ internal static partial class Program
         using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "walk-ends.png"))) png.Save(file);
         if (Environment.GetCommandLineArgs().Contains("--preview"))
             ExportPreview(clips, ["优雅慢走", "普通步态", "慵懒 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
+        if (Environment.GetCommandLineArgs().Contains("--motions"))
+        {
+            var stretch = Field<Lazy<BitmapSource[]?>>(pet, "_stretchFrames").Value!;
+            var frames = clips[1].Concat(clips[0]).ToList();
+            var still = Enumerable.Range(0, frames.Count).Select(i =>
+                stretch[(int)Math.Round(Math.Clamp((i - 17) * 50 / 3650.0, 0, 1) * 99)]).ToList();
+            ExportPreview([still, frames], ["伸个懒腰", "向右走 · 停步 · 向左走"],
+                frames.Count + 8, "motions.gif", offsets[1].Concat(offsets[0]).ToArray());
+        }
     }
 
     // 固定镜头单独检查翼角和接触时的弹簧响应，不模拟桌面的飞行路线。
