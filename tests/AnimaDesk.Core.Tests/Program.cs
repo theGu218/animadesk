@@ -563,9 +563,10 @@ public static class Program
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
             Eq(22, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
-            Eq(120, fly.Frames.Count, "V3 完整循环");
-            Eq(4000, fly.Frames.Sum(f => f.DurationMs), "每圈四秒");
-            True(fly.Loop && !manifest.Animations[PetActionState.FlyBlink].Loop, "振翅循环，眨眼独立");
+            Eq("animations/flight-v4.png", fly.Sheet, "使用小翼飞行图集");
+            Eq(73, fly.Frames.Count, "只循环空中段");
+            Eq(3042, fly.Frames.Sum(f => f.DurationMs), "24 fps 的完整一圈");
+            True(fly.Loop && !manifest.Animations[PetActionState.FlyBlink].Loop, "飞行循环，保留坐姿眨眼");
             var yawn = manifest.Animations[PetActionState.Yawn];
             True(!yawn.Loop && yawn.Frames.Sum(f => f.DurationMs) == 2500, "打哈欠只播 2.5 秒");
             var sit = manifest.Animations[PetActionState.SitDangle];
@@ -573,6 +574,46 @@ public static class Program
             Eq(13, manifest.LookDirections.Count, "注视方向数量");
             True(manifest.Animations[PetActionState.Idle].Loop, "Idle 应为循环动画");
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
+        });
+
+        Run("小翼起飞单独播一次，不能误发落地或互动完成事件", () =>
+        {
+            var fly = manifest.Animations[PetActionState.Fly];
+            var takeoff = fly.TakeoffFrames!;
+            Eq(34, takeoff.Count, "起飞格数");
+            Eq(680, takeoff.Sum(f => f.DurationMs), "在最短自主航程内起飞");
+            var p = new SpriteTimelinePlayer(manifest);
+            var done = new List<PetActionState>();
+            p.OneShotCompleted += done.Add;
+            p.Play(PetActionState.Fly);
+            p.OpenWings();
+            foreach (var f in takeoff)
+            {
+                Eq(f.ToFrameRef(fly.Sheet), p.CurrentFrameRef, "逐帧展翼");
+                p.Advance(f.DurationMs);
+            }
+            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "整段后无缝接入空中循环");
+            Eq(0, done.Count, "起飞不算一次性动作完成");
+            p.Play(PetActionState.Land);
+            p.Advance(800);
+            Eq(PetActionState.Land, done.Single(), "仅在结束时报告一次收翅");
+        });
+
+        Run("起飞段越界拒绝加载，旧角色没有起飞段时仍能按收翅序列展开", () =>
+        {
+            var copy = CharacterManifest.LoadFromFile(jsonPath);
+            var fly = copy.Animations[PetActionState.Fly];
+            fly.TakeoffFrames![0].Column = fly.Columns!.Value;
+            Throws<InvalidDataException>(copy.Validate, "起飞帧不能越界");
+            fly.TakeoffFrames = null;
+            copy.Validate();
+            var fold = copy.Animations[PetActionState.Land];
+            var p = new SpriteTimelinePlayer(copy);
+            p.Play(PetActionState.Fly);
+            p.OpenWings();
+            Eq(fold.Frames[^1].ToFrameRef(fold.Sheet), p.CurrentFrameRef, "旧式倒播入口");
+            p.Advance((fold.Frames.Count - 1 - fold.LandingFrames![0]) * 25 + 45);
+            Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "旧式展翅也保留余时");
         });
 
         Run("自主起飞从收拢的翅膀展开，途中落下时从当前翼角收翅", () =>
@@ -585,20 +626,24 @@ public static class Program
             p.Play(PetActionState.Idle);
             p.Play(PetActionState.Fly);
             p.OpenWings();
-            Eq(fold.Frames[^1].ToFrameRef(fold.Sheet), p.CurrentFrameRef, "站立自主起飞先从收拢姿势开始");
+            Eq(new SpriteFrameRef(fly.Sheet, 0, 0), p.CurrentFrameRef, "从第一张站立帧蓄力起飞");
             p.Advance(120);
             var partial = p.CurrentFrameRef;
             True(partial != fold.Frames[^1].ToFrameRef(fold.Sheet) && partial.Sheet == fold.Sheet, "翅膀展开途中");
             p.Play(PetActionState.Land);
             Eq(partial, p.CurrentFrameRef, "中途收翅不能换角度");
+            p.Advance(800);
+            Eq(PetActionState.Idle, p.CurrentState, "短程收回后恢复待机");
             p.Play(PetActionState.Fly);
             p.OpenWings();
             p.Advance(60);
             p.CancelOpening();
             Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "中途抓起接管");
             p.OpenWings();
-            p.Advance(250 + 38);
+            p.Advance(680 + 45);
             Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "大步长跨过展翅后保留余时");
+            p.Advance(3042 * 5);
+            Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "在空中不能重复起飞");
             Eq(p.CurrentFrame, p.CurrentFrameRef.Coord, "两种取帧接口一致");
         });
 
@@ -606,10 +651,20 @@ public static class Program
         {
             var land = PetActionState.Land;
             var p = new SpriteTimelinePlayer(manifest);
-            foreach (var (time, start) in new[] { (135, 0), (536, 10) })
+            var fly = manifest.Animations[PetActionState.Fly];
+            var fold = manifest.Animations[land];
+            var map = fold.LandingFrames!;
+            Eq(fly.Frames.Count, map.Length, "每个翼姿均有收翅入口");
+            True(map.Distinct().Count() > 4, "不同翼姿不能全挤在一个落地帧");
+            int time = 0;
+            for (int i = 0; i < map.Length; i++)
             {
+                int start = map[i];
+                True(start >= 0 && start < fold.Frames.Count, "收翅入口必须有效");
                 p.Play(PetActionState.Fly);
                 p.Advance(time);
+                Eq(i, p.CurrentFrameIndex, "按帧时长抵达目标翼姿");
+                time += fly.Frames[i].DurationMs;
                 p.Play(land);
                 Eq(start, p.CurrentFrameIndex, "匹配落地时翼角");
                 True(p.IsPlayingOneShot, "只收一次翅");

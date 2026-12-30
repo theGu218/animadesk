@@ -395,9 +395,30 @@ internal static partial class Program
                 {
                     brain.ForceFlyTo(floor, 500);
                     typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
-                    var fold = model.Animations[PetActionState.Land];
+                    var fly = model.Animations[PetActionState.Fly];
                     Check(player.CurrentState == PetActionState.Fly &&
-                        player.CurrentFrameRef == fold.Frames[^1].ToFrameRef(fold.Sheet), "从站姿点播飞往别处也要先展开翅膀");
+                        player.CurrentFrameRef == new SpriteFrameRef(fly.Sheet, 0, 0), "站姿点播飞行要从蓄力起飞开始");
+                    var motion = Field<MotionFeelEngine>(pet, "_motionFeel");
+                    motion.Reset();
+                    for (int i = 0; i < 100; i++)
+                        Check(Math.Abs(motion.Update(16, PetBehaviorPhase.Fly, 0, 0, false).OffsetY) < .001,
+                            "悬停不应叠加第二次正弦起伏");
+                    var eyes = Field<SpriteTimelinePlayer>(pet, "_flightEyes");
+                    eyes.Play(PetActionState.FlyBlink, true);
+                    typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
+                    Check(((Image)pet.FindName("FlightEyes")).Source == null, "飞行时使用图集自带的眼睛");
+                    brain.BeginDrag(400, 400);
+                    typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
+                    Check(player.CurrentFrameRef == fly.Frames[0].ToFrameRef(fly.Sheet), "鼠标接管后直接悬停");
+                    foreach (var hover in fly.Frames)
+                    {
+                        render.Invoke(pet, [player.CurrentFrameRef]);
+                        Check(sprite.Source is CroppedBitmap cell &&
+                            cell.SourceRect == new Int32Rect(hover.Column * 384, hover.Row * 416, 384, 416),
+                            "悬停必须命中新图集的实际格子，不能回退中性帧");
+                        player.Advance(hover.DurationMs);
+                    }
+                    Check(player.CurrentFrameIndex == 0, "整圈悬停后回到循环入口");
                     player.Play(PetActionState.Idle);
                 }
             }
@@ -440,26 +461,27 @@ internal static partial class Program
         var clips = new System.Collections.Generic.List<BitmapSource>[3];
         for (int c = 0; c < 3; c++)
         {
-            int landingMs = c == 2 ? 150 : 1150;
-            var feel = new MotionFeelEngine();
+            int landingMs = c switch { 0 => 2350, 1 => 3250, _ => 800 };
+            var feel = Field<MotionFeelEngine>(pet, "_motionFeel");
+            feel.Reset();
             clips[c] = new();
             player.Play(PetActionState.Idle, true);
-            for (int ms = 0; ms <= 2100; ms += 10)
+            for (int ms = 0; ms <= 4100; ms += 10)
             {
                 player.Advance(10);
                 if (ms == 50)
                 {
                     player.Play(PetActionState.Fly);
-                    launch.Invoke(player, null);
+                    if (c != 1) launch.Invoke(player, null);
                 }
                 if (ms == landingMs) player.Play(PetActionState.Land);
                 var phase = player.CurrentState switch
                 {
-                    PetActionState.Fly => PetBehaviorPhase.Fly,
+                    PetActionState.Fly => c == 1 ? PetBehaviorPhase.Dragged : PetBehaviorPhase.Fly,
                     PetActionState.Land => PetBehaviorPhase.Emote,
                     _ => PetBehaviorPhase.Idle
                 };
-                var motion = feel.Update(10, phase, 0, c == 1 ? 350 : 0, ms == landingMs);
+                var motion = feel.Update(10, phase, 0, 0, ms == landingMs);
                 if (ms % 50 != 0) continue;
                 render.Invoke(pet, [player.CurrentFrameRef]);
                 var visual = new DrawingVisual();
@@ -477,7 +499,7 @@ internal static partial class Program
             }
             Check(player.CurrentState == PetActionState.Idle, "收翅后应回到站姿");
         }
-        ExportPreview(clips, ["平稳落地", "快速落地", "展翅途中收回"], clips[0].Count + 8, "flight.gif");
+        ExportPreview(clips, ["自主起飞", "鼠标托起", "短途飞行"], clips[0].Count + 8, "flight.gif");
     }
 
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
@@ -657,7 +679,7 @@ internal static partial class Program
             landingPng.Frames.Add(BitmapFrame.Create(landing));
             using (var file = File.Create(Path.Combine(AppContext.BaseDirectory, "landing.png"))) landingPng.Save(file);
             CheckWalkPlayback(pet, model);
-            if (Environment.GetCommandLineArgs().Contains("--preview")) ExportFlight(pet);
+            if (Environment.GetCommandLineArgs().Any(arg => arg is "--preview" or "--flight")) ExportFlight(pet);
             pet.Hide();
             var tray = Field<object>(pet, "_trayService");
             var trayMenu = Field<Forms.ContextMenuStrip>(tray, "_menu");

@@ -78,7 +78,12 @@ public sealed class CharacterManifest
             if (maxRows <= 0 || maxCols <= 0 || cellW <= 0 || cellH <= 0)
                 throw new InvalidDataException($"动画 {state} 的网格或单格尺寸配置非法。");
 
-            foreach (var f in anim.Frames)
+            if (anim.TakeoffFrames is not null &&
+                (state != PetActionState.Fly || !anim.Loop || anim.TakeoffFrames.Count == 0 ||
+                 isExternal && (anim.Rows == null || anim.Columns == null)))
+                throw new InvalidDataException("起飞段需要循环的 Fly 动作、非空帧和明确的图集网格。");
+
+            foreach (var f in anim.Frames.Concat(anim.TakeoffFrames ?? []))
             {
                 if (f.Row < 0 || f.Row >= maxRows || f.Column < 0 || f.Column >= maxCols)
                     throw new InvalidDataException(

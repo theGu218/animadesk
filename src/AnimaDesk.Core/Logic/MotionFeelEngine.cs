@@ -16,6 +16,7 @@ public readonly record struct MotionTransform(double OffsetX, double OffsetY, do
 /// </summary>
 public sealed class MotionFeelEngine
 {
+    internal bool FlightIncludesHover { get; set; }
     private const double MaxStepMs = 50.0;      // 单帧步长钳制，防弹簧发散
     private const double SubStepMs = 1000.0 / 120.0; // 内部积分子步长，保证刚性弹簧稳定
 
@@ -157,7 +158,8 @@ public sealed class MotionFeelEngine
             case PetBehaviorPhase.WingCatch:
             {
                 targetRot = Math.Clamp(velocityX * 0.026, -11.0, 11.0); // 随水平速度前倾，钳制 ±11°
-                targetOy = 6.0 * Math.Sin(Tau * t / 1800.0); // 柔和正弦上下飘浮 ±6px，约 1.8 秒一周期
+                if (!FlightIncludesHover)
+                    targetOy = 6.0 * Math.Sin(Tau * t / 1800.0);
                 break;
             }
             case PetBehaviorPhase.Dragged:

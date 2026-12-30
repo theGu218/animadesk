@@ -85,6 +85,14 @@ public sealed class SpriteAnimationSpec
     [System.Text.Json.Serialization.JsonInclude]
     internal int[]? LandingFrames { get; set; }
 
+    // 站姿自主起飞时播放一次，与 Fly 循环共用图集。鼠标直接托起时跳过。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal List<SpriteFrameSpec>? TakeoffFrames { get; set; }
+
+    // 视频画面已包含眼皮与垂直起伏，不再叠加旧的固定眼睛和悬停正弦。
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool BakedMotion { get; set; }
+
     // 使用原画中的格子编号，重复引用同一个格子的帧共享安全姿势。
     [System.Text.Json.Serialization.JsonInclude]
     internal int[]? PatCells { get; set; }

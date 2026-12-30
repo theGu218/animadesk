@@ -112,6 +112,8 @@ public partial class MainWindow : Window
         _settingsStore = settingsStore;
 
         _slicer = new SpritesheetSlicer(spritesheetPath, _manifest);
+        _motionFeel.FlightIncludesHover = _slicer.AvailableAnimations.Contains(PetActionState.Fly)
+            && _manifest.Animations[PetActionState.Fly].BakedMotion;
         _player = new SpriteTimelinePlayer(_manifest);
         _flightEyes = new SpriteTimelinePlayer(_manifest);
         _player.OneShotCompleted += state =>
@@ -350,7 +352,9 @@ public partial class MainWindow : Window
         // 站坐交接时脸随颈部下沉，固定位置的眼皮要等坐稳后才能叠加。
         bool flying = _player.CurrentState == PetActionState.Fly;
         bool seated = _player.CurrentState == PetActionState.SitDangle && _brain.SeatTransition(_player) == null;
-        if ((flying || _player.CurrentState == PetActionState.Land || seated) &&
+        bool needsEyeLayer = (flying || _player.CurrentState == PetActionState.Land)
+            && !_manifest.Animations[_player.CurrentState].BakedMotion;
+        if ((needsEyeLayer || seated) &&
             _slicer.AvailableAnimations.Contains(PetActionState.FlyBlink))
         {
             if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);
