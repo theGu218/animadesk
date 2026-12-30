@@ -86,14 +86,35 @@ def stretch(directory, idle):
     save(images, 10, 'stretch-v1.png')
 
 
+def walk(directory, idle):
+    from left_turn import facing
+    # 112..143 为左右脚各一步。第 144 帧与 112 帧同相，避免重复停顿。
+    turn = [1, 6, 10, 14, 17, 20, 22, *range(24, 43), 46, 50, 55, 61]
+    raw = {n: prepare(directory, n, float(smooth((n - 21) / 24)))
+           for n in turn + list(range(112, 144))}
+    entry = [bridge(idle, raw[n], float(smooth(i / 6))) for i, n in enumerate(turn)]
+    # 衔接时脚从并拢逐渐转为支撑，跨循环的瞬间校正高度差。
+    loop = [raw[n] for n in range(112, 144)]
+    ease = [bridge(entry[-1], loop[0], j/3) for j in range(1, 3)]
+    assert len(entry) + len(ease) == len(loop) == 32
+    right = entry + ease + loop
+    left = [facing(a, n) for a, n in zip(entry, turn)]
+    left.extend(a.transpose(Image.Transpose.FLIP_LEFT_RIGHT) for a in ease + loop)
+    save(right + left, 16, 'walk-v1.png')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('batch', type=Path)
+    parser.add_argument('--clip', choices=('stretch', 'walk', 'both'), default='both')
     parser.add_argument('--cached', action='store_true', help='复用已抠图的透明序列')
     args = parser.parse_args()
     with Image.open(ROOT / 'spritesheet.png') as master:
         idle = master.crop((0, 0, *CELL)).convert('RGBA')
-    directory = args.batch / 'stretch'
-    if not args.cached:
-        extract(directory)
-    stretch(directory, idle)
+    for name, build in [('stretch', stretch), ('walk', walk)]:
+        if args.clip not in ('both', name):
+            continue
+        directory = args.batch / name
+        if not args.cached:
+            extract(directory)
+        build(directory, idle)
