@@ -409,7 +409,10 @@ internal static partial class Program
                     Check(((Image)pet.FindName("FlightEyes")).Source == null, "飞行时使用图集自带的眼睛");
                     brain.BeginDrag(400, 400);
                     typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
-                    Check(player.CurrentFrameRef == fly.Frames[0].ToFrameRef(fly.Sheet), "鼠标接管后直接悬停");
+                    Check(player.CurrentState == PetActionState.Fly && player.CurrentFrameRef.Sheet == fly.Sheet &&
+                        !fly.Frames.Any(f => f.ToFrameRef(fly.Sheet) == player.CurrentFrameRef),
+                        "鼠标接管时继续展翼");
+                    player.Play(PetActionState.Fly, true);
                     foreach (var hover in fly.Frames)
                     {
                         render.Invoke(pet, [player.CurrentFrameRef]);
@@ -419,6 +422,13 @@ internal static partial class Program
                         player.Advance(hover.DurationMs);
                     }
                     Check(player.CurrentFrameIndex == 0, "整圈悬停后回到循环入口");
+                    player.Play(PetActionState.Idle);
+                    var pickup = new AutonomousPetBrain(400, 400, 192, 208, new Random(116));
+                    brainField.SetValue(pet, pickup);
+                    pickup.BeginDrag(400, 400);
+                    typeof(MainWindow).GetMethod("OnTick", flags)!.Invoke(pet, [pet, EventArgs.Empty]);
+                    Check(player.CurrentFrameRef == new SpriteFrameRef(fly.Sheet, 0, 0),
+                        "从站姿托起时应先展开翅膀");
                     player.Play(PetActionState.Idle);
                 }
             }
@@ -461,7 +471,7 @@ internal static partial class Program
         var clips = new System.Collections.Generic.List<BitmapSource>[3];
         for (int c = 0; c < 3; c++)
         {
-            int landingMs = c switch { 0 => 2350, 1 => 3250, _ => 800 };
+            int landingMs = c switch { 0 => 2350, 1 => 2970, _ => 800 };
             var feel = Field<MotionFeelEngine>(pet, "_motionFeel");
             feel.Reset();
             clips[c] = new();
@@ -472,8 +482,10 @@ internal static partial class Program
                 if (ms == 50)
                 {
                     player.Play(PetActionState.Fly);
-                    if (c != 1) launch.Invoke(player, null);
+                    launch.Invoke(player, null);
                 }
+                if (c == 1 && ms == 1650) player.Play(PetActionState.Land);
+                if (c == 1 && ms == 2060) player.Play(PetActionState.Fly);
                 if (ms == landingMs) player.Play(PetActionState.Land);
                 var phase = player.CurrentState switch
                 {
@@ -499,7 +511,7 @@ internal static partial class Program
             }
             Check(player.CurrentState == PetActionState.Idle, "收翅后应回到站姿");
         }
-        ExportPreview(clips, ["自主起飞", "鼠标托起", "短途飞行"], clips[0].Count + 8, "flight.gif");
+        ExportPreview(clips, ["自主起飞", "落地再托起", "短途飞行"], clips[0].Count + 8, "flight.gif");
     }
 
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
@@ -586,6 +598,15 @@ internal static partial class Program
             var firstPose = new uint[384 * 416];
             var startTurn = new uint[firstPose.Length];
             new FormatConvertedBitmap(front, PixelFormats.Pbgra32, null, 0).CopyPixels(firstPose, 384 * 4, 0);
+            var fold = model.Animations[PetActionState.Land];
+            foreach (var edge in new[] { new SpriteFrameRef(model.Animations[PetActionState.Fly].Sheet, 0, 0),
+                fold.Frames[^1].ToFrameRef(fold.Sheet) })
+            {
+                Invoke("RenderFrame", edge);
+                var endpoint = (BitmapSource)((Image)pet.FindName("SpriteImage")).Source;
+                new FormatConvertedBitmap(endpoint, PixelFormats.Pbgra32, null, 0).CopyPixels(startTurn, 384 * 4, 0);
+                Check(startTurn.SequenceEqual(firstPose), "起飞和落地端点必须与原画站姿一致");
+            }
             var turns = poses.GetType().GetMethod("Turn", nonPublic)!;
             var strides = poses.GetType().GetMethod("Stride", nonPublic)!;
             BitmapSource Cell(int row, int column)
@@ -662,11 +683,10 @@ internal static partial class Program
             var flight = new DrawingVisual();
             using (var canvas = flight.RenderOpen())
             {
-                var fold = model.Animations[PetActionState.Land];
                 var hover = model.Animations[PetActionState.Fly];
                 for (int i = 0; i < 21; i++)
                 {
-                    var frame = i < 18 ? fold.Frames[i].ToFrameRef(fold.Sheet)
+                    var frame = i < 18 ? fold.Frames[i * (fold.Frames.Count - 1) / 17].ToFrameRef(fold.Sheet)
                         : i < 20 ? hover.Frames[(i - 18) * 4].ToFrameRef(hover.Sheet) : new SpriteFrameRef(null, 0, 0);
                     Invoke("RenderFrame", frame);
                     canvas.DrawImage(((Image)pet.FindName("SpriteImage")).Source.Clone(),

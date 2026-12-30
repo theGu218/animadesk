@@ -19,11 +19,13 @@ public sealed class SpriteTimelinePlayer
 
     // 自主起飞和途中收回共用起飞帧，独立于正常的空中循环。
     private SpriteAnimationSpec? _flightSegment;
+    // 记住从哪一帧滑入降落。中途反向时原路展开，返回同一个悬停姿势。
+    private (int Hover, int Entry)? _landingOrigin;
 
     // 旧角色包没有独立起飞段，继续倒放收翅。
     internal void OpenWings()
     {
-        if (CurrentState != PetActionState.Fly || _frameIndex != 0) return;
+        if (CurrentState != PetActionState.Fly || _frameIndex != 0 || _flightSegment != null) return;
         var fly = _manifest.Animations[CurrentState];
         if (fly.TakeoffFrames is { Count: > 0 } takeoff)
         {
@@ -43,6 +45,7 @@ public sealed class SpriteTimelinePlayer
         _openingMs = 0;
         if (_flightSegment == null || CurrentState != PetActionState.Fly) return;
         _flightSegment = null;
+        _landingOrigin = null;
         _frameIndex = 0;
         _elapsedInFrame = 0;
     }
@@ -174,9 +177,41 @@ public sealed class SpriteTimelinePlayer
         if (resolved == CurrentState && !restartIfSame)
             return; // 保持当前进度
         int start = 0;
+        if (resolved == PetActionState.Fly && CurrentState == PetActionState.Land &&
+            _manifest.Animations[resolved].TakeoffFrames is { Count: > 0 })
+        {
+            if (_flightSegment is { } interrupted)
+            {
+                // 短途收回倒播的是起飞帧，从这一格继续向前。
+                int index = interrupted.Frames.Count - 1 - _frameIndex;
+                StartState(resolved);
+                OpenWings();
+                _frameIndex = index;
+                return;
+            }
+            if (_landingOrigin is { } origin)
+            {
+                var fold = ActiveAnimation;
+                var reverse = fold.Frames.GetRange(origin.Entry, _frameIndex - origin.Entry + 1);
+                reverse.Reverse();
+                StartState(resolved);
+                _landingOrigin = origin;
+                _flightSegment = new SpriteAnimationSpec { Sheet = fold.Sheet, Frames = reverse };
+                return;
+            }
+        }
         if (resolved == PetActionState.Land && CurrentState == PetActionState.Fly &&
             _flightSegment is { } opening)
         {
+            if (_landingOrigin is { } origin)
+            {
+                // 收翅被打断又再次松手，仍使用同一条着陆轨迹。
+                int index = origin.Entry + opening.Frames.Count - 1 - _frameIndex;
+                StartState(resolved);
+                _landingOrigin = origin;
+                _frameIndex = index;
+                return;
+            }
             // 短程提前结束时仍从屏幕上的姿势收回，不能拿起飞序号查悬停映射。
             var reverse = opening.Frames.Take(_frameIndex + 1).Reverse().ToList();
             StartState(resolved);
@@ -187,7 +222,14 @@ public sealed class SpriteTimelinePlayer
             _manifest.Animations[resolved] is { LandingFrames: { } map } landing &&
             map.Length == _manifest.Animations[CurrentState].Frames.Count &&
             (uint)map[_frameIndex] < landing.Frames.Count)
-            start = _openingMs > 0 ? OpeningIndex : map[_frameIndex];
+        {
+            int hover = _frameIndex;
+            start = _openingMs > 0 ? OpeningIndex : map[hover];
+            StartState(resolved);
+            _landingOrigin = (hover, start);
+            _frameIndex = start;
+            return;
+        }
 
         // 中途叫醒时从刚才的蜷尾姿势往回播，跳过熟睡后的睁眼段。
         if (resolved == PetActionState.Wake && CurrentState == PetActionState.CurlUp)
@@ -309,7 +351,9 @@ public sealed class SpriteTimelinePlayer
             {
                 if (_flightSegment != null && CurrentState == PetActionState.Fly)
                 {
+                    int resume = _landingOrigin?.Hover ?? 0;
                     CancelOpening();
+                    _frameIndex = resume;
                     return AdvanceFrames(remaining);
                 }
                 var completed = CurrentState;
@@ -331,6 +375,7 @@ public sealed class SpriteTimelinePlayer
         CancelHeadPat();
         CancelOpening();
         _flightSegment = null;
+        _landingOrigin = null;
         CurrentState = state;
         _frameIndex = 0;
         _elapsedInFrame = 0;

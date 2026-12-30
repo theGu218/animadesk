@@ -85,7 +85,7 @@ public sealed class SpriteAnimationSpec
     [System.Text.Json.Serialization.JsonInclude]
     internal int[]? LandingFrames { get; set; }
 
-    // 站姿自主起飞时播放一次，与 Fly 循环共用图集。鼠标直接托起时跳过。
+    // 从站姿自主起飞或被托起时播放一次，与 Fly 循环共用图集。
     [System.Text.Json.Serialization.JsonInclude]
     internal List<SpriteFrameSpec>? TakeoffFrames { get; set; }
 

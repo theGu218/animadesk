@@ -563,7 +563,7 @@ public static class Program
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
             Eq(22, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
-            Eq("animations/flight-v4.png", fly.Sheet, "使用小翼飞行图集");
+            Eq("animations/flight-v5.png", fly.Sheet, "使用原画站姿对齐的小翼飞行图集");
             Eq(73, fly.Frames.Count, "只循环空中段");
             Eq(3042, fly.Frames.Sum(f => f.DurationMs), "24 fps 的完整一圈");
             True(fly.Loop && !manifest.Animations[PetActionState.FlyBlink].Loop, "飞行循环，保留坐姿眨眼");
@@ -622,7 +622,7 @@ public static class Program
             var fold = manifest.Animations[PetActionState.Land];
             var p = new SpriteTimelinePlayer(manifest);
             p.Play(PetActionState.Fly);
-            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "鼠标抓取无需等展翅");
+            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "已在空中时无需等展翅");
             p.Play(PetActionState.Idle);
             p.Play(PetActionState.Fly);
             p.OpenWings();
@@ -638,13 +638,85 @@ public static class Program
             p.OpenWings();
             p.Advance(60);
             p.CancelOpening();
-            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "中途抓起接管");
+            Eq(fly.Frames[0].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "显式取消展翼回到悬停");
             p.OpenWings();
             p.Advance(680 + 45);
             Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "大步长跨过展翅后保留余时");
             p.Advance(3042 * 5);
             Eq(fly.Frames[1].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "在空中不能重复起飞");
             Eq(p.CurrentFrame, p.CurrentFrameRef.Coord, "两种取帧接口一致");
+        });
+
+        Run("自主飞行蓄力时脚不滑动，离地后照常飞行，鼠标可立即接管", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = NewBrain();
+            LandOn(b, floor, world, true, 500);
+            b.FlightPreparationMs = 100;
+            var start = b.Body;
+            var available = AnimSet(PetActionState.Idle, PetActionState.Fly, PetActionState.Land);
+            b.ForceFlyTo(floor, 1100);
+            for (int i = 0; i < 5; i++)
+            {
+                var step = b.Step(20, world, CompanionMode.Quiet, true, false, available);
+                Near(start.Left, step.Left, .001, "蓄力时鞋底保持原位");
+                Near(0, step.VelocityX, .001, "尚未离地不前倾");
+            }
+            True(b.Step(50, world, CompanionMode.Quiet, true, false, available).Left > start.Left,
+                "第一拍展翼后前进");
+            b.BeginDrag(240, 250);
+            b.UpdateDrag(280, 300, 150, 0);
+            Near(280, b.Body.Left, .001, "拖拽位置立即由鼠标控制");
+        });
+
+        Run("展翼途中松手又抓起，逐帧从当前姿势往返", () =>
+        {
+            var fly = manifest.Animations[PetActionState.Fly];
+            var p = new SpriteTimelinePlayer(manifest);
+            int done = 0;
+            p.OneShotCompleted += _ => done++;
+            foreach (var frame in fly.TakeoffFrames!)
+            {
+                p.Play(PetActionState.Fly, true);
+                p.OpenWings();
+                p.Advance(fly.TakeoffFrames.TakeWhile(f => f != frame).Sum(f => f.DurationMs));
+                p.Play(PetActionState.Land);
+                p.Advance(10);
+                p.Play(PetActionState.Fly);
+                Eq(frame.ToFrameRef(fly.Sheet), p.CurrentFrameRef, "重新抓起从可见帧出发");
+                p.Advance(680);
+                True(fly.Frames.Any(f => f.ToFrameRef(fly.Sheet) == p.CurrentFrameRef), "重新接上悬停");
+            }
+            Eq(0, done, "被打断的收翅不能触发完成事件");
+        });
+
+        Run("每个悬停姿势落地后再托起，反复松手保留翼角和悬停进度", () =>
+        {
+            var fly = manifest.Animations[PetActionState.Fly];
+            var fold = manifest.Animations[PetActionState.Land];
+            var p = new SpriteTimelinePlayer(manifest);
+            int time = 0;
+            for (int i = 0; i < fly.Frames.Count; i++)
+            {
+                p.Play(PetActionState.Fly, true);
+                p.Advance(time);
+                time += fly.Frames[i].DurationMs;
+                p.Play(PetActionState.Land);
+                int entry = p.CurrentFrameIndex;
+                p.Advance(340);
+                var partial = p.CurrentFrameRef;
+                p.Play(PetActionState.Fly);
+                Eq(partial, p.CurrentFrameRef, "收翅中再次托起");
+                p.Advance(65);
+                var raised = p.CurrentFrameRef;
+                p.Play(PetActionState.Land);
+                Eq(raised, p.CurrentFrameRef, "展翼中再次放下");
+                int last = p.CurrentFrameIndex;
+                p.Play(PetActionState.Fly);
+                p.Advance(fold.Frames.Skip(entry).Take(last - entry + 1).Sum(f => f.DurationMs) + 3);
+                Eq(fly.Frames[i].ToFrameRef(fly.Sheet), p.CurrentFrameRef, "恢复原悬停位置");
+                Near(3.0 / fly.Frames[i].DurationMs, p.FrameProgress, .001, "余时不丢失");
+            }
         });
 
         Run("落地收翅从振翅中最接近的角度起播，着陆后只触发一次", () =>
@@ -668,7 +740,7 @@ public static class Program
                 p.Play(land);
                 Eq(start, p.CurrentFrameIndex, "匹配落地时翼角");
                 True(p.IsPlayingOneShot, "只收一次翅");
-                p.Advance(800);
+                p.Advance(1000);
                 Eq(PetActionState.Idle, p.CurrentState, "恢复站立");
             }
             var world = MakeSingleWorld(out var floor, out _);
@@ -2514,6 +2586,21 @@ public static class Program
                 double vx = i < 60 ? i * 2.9 : i < 120 ? 175 : 175 - (i - 119) * 2.9;
                 var motion = engine.Update(16, PetBehaviorPhase.Walk, vx, 0, false);
                 Near(0, motion.OffsetY, .01, "行走没有额外的竖直振荡");
+            }
+        });
+
+        Run("自带起伏的小翼飞行保持轻微前倾，高速接管不大幅甩头", () =>
+        {
+            var e = new MotionFeelEngine { FlightIncludesHover = true };
+            MotionTransform pose = default;
+            foreach (var phase in new[] { PetBehaviorPhase.Fly, PetBehaviorPhase.Dragged })
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    pose = e.Update(16, phase, 900, 0, false);
+                    True(Math.Abs(pose.RotationDeg) < 10, "突然接管仍保持小幅摇摆");
+                }
+                True(phase == PetBehaviorPhase.Fly ? pose.RotationDeg > 3 : pose.RotationDeg < -3, "前倾和反向轻摆");
             }
         });
 

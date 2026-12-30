@@ -187,6 +187,13 @@ public partial class MainWindow : Window
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
         _brain.DailyGesturesEnabled = HasDragonRig;
+        if (HasDragonRig && _motionFeel.FlightIncludesHover &&
+            _slicer.AvailableAnimations.Contains(PetActionState.Land))
+        {
+            // 小翼起飞的前五格下蹲蓄力，鞋底仍接触平台。
+            _brain.FlightPreparationMs = _manifest.Animations[PetActionState.Fly].TakeoffFrames?
+                .Take(5).Sum(f => f.DurationMs) ?? 0;
+        }
         _brain.RestoreParking(_settings, _lastWorld, _slicer.AvailableAnimations);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
@@ -322,7 +329,8 @@ public partial class MainWindow : Window
         if (step.Phase != PetBehaviorPhase.Walk && step.RequestedAnimation.HasValue)
         {
             // 菜单点播会在本帧开始前进入飞行，以当前画面判断是否仍站立。
-            bool departing = step.Phase == PetBehaviorPhase.Fly &&
+            bool departing = (step.Phase == PetBehaviorPhase.Fly ||
+                (step.Phase == PetBehaviorPhase.Dragged && _motionFeel.FlightIncludesHover)) &&
                 (_player.CurrentState is PetActionState.Idle or PetActionState.Blink) &&
                 HasDragonRig && _slicer.AvailableAnimations.Contains(PetActionState.Land);
             _player.Play(step.RequestedAnimation.Value, restartIfSame: step.RestartAnimation);
@@ -333,7 +341,9 @@ public partial class MainWindow : Window
                 Speak(CompanionMoment.Yawn);
         }
 
-        if (step.Phase == PetBehaviorPhase.Dragged) _player.CancelOpening();
+        // 鼠标立即接管位置，保留小翼的当前姿势。旧图集仍直接进入悬停。
+        if (step.Phase == PetBehaviorPhase.Dragged && !_motionFeel.FlightIncludesHover)
+            _player.CancelOpening();
         var frameToRender = _player.CurrentFrameRef;
 
         bool idle = !_player.Patting && !_player.IsPlayingOneShot && _player.CurrentState == PetActionState.Idle;

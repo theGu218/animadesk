@@ -98,6 +98,7 @@ public sealed class AutonomousPetBrain
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
     internal bool HoldingPose { get; set; }
     internal bool DailyGesturesEnabled { get; set; }
+    internal int FlightPreparationMs { get; set; }
     internal bool CanPlayDaily => DailyGesturesEnabled && !NeedsSeat &&
         !(_parked && _parkingMode == ParkingMode.FreeHover) &&
         _phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Emote;
@@ -1074,7 +1075,9 @@ public sealed class AutonomousPetBrain
         double dx = targetX - _flyStartX, dy = target.TopY - _flyStartFootY;
         double dist = Math.Sqrt(dx * dx + dy * dy);
         _flyDuration = Math.Clamp(dist / FlySpeed * 1000.0, 700.0, 2400.0);
-        _flyMs = 0.0;
+        // 等站姿完成下蹲再移动。空中改道、重新抓起和悬停出发都不等待。
+        _flyMs = _currentAnim == PetActionState.Idle && _phase != PetBehaviorPhase.Fly
+            ? -FlightPreparationMs : 0;
         _perchedId = null;
         _vx = 0.0;
         _vy = 0.0;
@@ -1113,7 +1116,7 @@ public sealed class AutonomousPetBrain
     private void FoldWingsOrIdle()
     {
         if (!NeedsSeat && _currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
-            EnterEmote(PetActionState.Land, 800);
+            EnterEmote(PetActionState.Land, 1000); // 含滑入段最长 995ms，播完由回调提前结束。
         else
             EnterIdle();
     }

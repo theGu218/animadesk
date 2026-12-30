@@ -157,7 +157,10 @@ public sealed class MotionFeelEngine
             case PetBehaviorPhase.Fly:
             case PetBehaviorPhase.WingCatch:
             {
-                targetRot = Math.Clamp(velocityX * 0.026, -11.0, 11.0); // 随水平速度前倾，钳制 ±11°
+                // 小翼图集已有身体起伏，平飞只留一点前倾，避免接管时大幅反摆。
+                targetRot = FlightIncludesHover
+                    ? 6 * Math.Tanh(velocityX / 420)
+                    : Math.Clamp(velocityX * 0.026, -11.0, 11.0);
                 if (!FlightIncludesHover)
                     targetOy = 6.0 * Math.Sin(Tau * t / 1800.0);
                 break;
@@ -165,7 +168,9 @@ public sealed class MotionFeelEngine
             case PetBehaviorPhase.Dragged:
             {
                 // 钟摆效果：随拖拽水平速度反向轻摆（钳制 ±14°），停手时弹簧自然回正。
-                targetRot = Math.Clamp(-velocityX * 0.02, -14.0, 14.0);
+                targetRot = FlightIncludesHover
+                    ? -7 * Math.Tanh(velocityX / 480)
+                    : Math.Clamp(-velocityX * 0.02, -14.0, 14.0);
                 targetOx = Math.Clamp(-velocityX * 0.006, -5.0, 5.0); // 轻微水平滞后
                 break;
             }
