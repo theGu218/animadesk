@@ -17,19 +17,19 @@ public sealed class SpriteTimelinePlayer
     private int _foldAtLaunch;
     private int OpeningIndex => _foldAtLaunch + (int)Math.Ceiling(_openingMs / OpenWingFrameMs);
 
-    // 自主起飞和途中收回共用起飞帧，独立于正常的空中循环。
-    private SpriteAnimationSpec? _flightSegment;
+    // 单次过渡可借用别的动作帧，完成事件仍属于当前状态。切换状态时统一清除。
+    private SpriteAnimationSpec? _segment;
     // 记住从哪一帧滑入降落。中途反向时原路展开，返回同一个悬停姿势。
     private (int Hover, int Entry)? _landingOrigin;
 
     // 旧角色包没有独立起飞段，继续倒放收翅。
     internal void OpenWings()
     {
-        if (CurrentState != PetActionState.Fly || _frameIndex != 0 || _flightSegment != null) return;
+        if (CurrentState != PetActionState.Fly || _frameIndex != 0 || _segment != null) return;
         var fly = _manifest.Animations[CurrentState];
         if (fly.TakeoffFrames is { Count: > 0 } takeoff)
         {
-            _flightSegment = new SpriteAnimationSpec { Sheet = fly.Sheet, Frames = takeoff };
+            _segment = new SpriteAnimationSpec { Sheet = fly.Sheet, Frames = takeoff };
             _elapsedInFrame = 0;
             return;
         }
@@ -43,8 +43,8 @@ public sealed class SpriteTimelinePlayer
     internal void CancelOpening()
     {
         _openingMs = 0;
-        if (_flightSegment == null || CurrentState != PetActionState.Fly) return;
-        _flightSegment = null;
+        if (_segment == null || CurrentState != PetActionState.Fly) return;
+        _segment = null;
         _landingOrigin = null;
         _frameIndex = 0;
         _elapsedInFrame = 0;
@@ -74,9 +74,14 @@ public sealed class SpriteTimelinePlayer
         Advance(offset);
     }
 
-    private SpriteAnimationSpec ActiveAnimation => _flightSegment ?? _manifest.Animations[CurrentState];
+    private SpriteAnimationSpec ActiveAnimation => _segment ?? _manifest.Animations[CurrentState];
     internal bool OnLastFrame => _frameIndex == ActiveAnimation.Frames.Count - 1;
-    internal double FrameProgress => _elapsedInFrame / ActiveAnimation.Frames[_frameIndex].DurationMs;
+    internal double FrameProgress => _elapsedInFrame / FrameDurationMs(ActiveAnimation);
+    // 96 格按每格 20ms 倒放，较长的角色动画也要在安全超时前收完。
+    private double FrameDurationMs(SpriteAnimationSpec anim) => CurrentState == PetActionState.Wake && _segment != null
+        ? Math.Min(20, AutonomousPetBrain.WakePlaybackBudgetMs / anim.Frames.Count)
+        : anim.Frames[_frameIndex].DurationMs;
+
     internal const double PatDurationMs = 1950;
     private double? _waitForPat;
     private int _patFrame;
@@ -143,7 +148,7 @@ public sealed class SpriteTimelinePlayer
                 var fold = _manifest.Animations[PetActionState.Land];
                 return fold.Frames[OpeningIndex].ToFrameRef(fold.Sheet);
             }
-            var anim = _flightSegment ?? _manifest.Animations.GetValueOrDefault(CurrentState);
+            var anim = _segment ?? _manifest.Animations.GetValueOrDefault(CurrentState);
             if (anim is { Frames.Count: > 0 })
             {
                 int idx = Math.Clamp(_frameIndex, 0, anim.Frames.Count - 1);
@@ -180,7 +185,7 @@ public sealed class SpriteTimelinePlayer
         if (resolved == PetActionState.Fly && CurrentState == PetActionState.Land &&
             _manifest.Animations[resolved].TakeoffFrames is { Count: > 0 })
         {
-            if (_flightSegment is { } interrupted)
+            if (_segment is { } interrupted)
             {
                 // 短途收回倒播的是起飞帧，从这一格继续向前。
                 int index = interrupted.Frames.Count - 1 - _frameIndex;
@@ -196,12 +201,12 @@ public sealed class SpriteTimelinePlayer
                 reverse.Reverse();
                 StartState(resolved);
                 _landingOrigin = origin;
-                _flightSegment = new SpriteAnimationSpec { Sheet = fold.Sheet, Frames = reverse };
+                _segment = new SpriteAnimationSpec { Sheet = fold.Sheet, Frames = reverse };
                 return;
             }
         }
         if (resolved == PetActionState.Land && CurrentState == PetActionState.Fly &&
-            _flightSegment is { } opening)
+            _segment is { } opening)
         {
             if (_landingOrigin is { } origin)
             {
@@ -215,7 +220,7 @@ public sealed class SpriteTimelinePlayer
             // 短程提前结束时仍从屏幕上的姿势收回，不能拿起飞序号查悬停映射。
             var reverse = opening.Frames.Take(_frameIndex + 1).Reverse().ToList();
             StartState(resolved);
-            _flightSegment = new SpriteAnimationSpec { Sheet = opening.Sheet, Frames = reverse };
+            _segment = new SpriteAnimationSpec { Sheet = opening.Sheet, Frames = reverse };
             return;
         }
         if (resolved == PetActionState.Land && CurrentState == PetActionState.Fly &&
@@ -235,9 +240,21 @@ public sealed class SpriteTimelinePlayer
         if (resolved == PetActionState.Wake && CurrentState == PetActionState.CurlUp)
         {
             var frame = CurrentFrameRef;
-            int match = _manifest.Animations[resolved].Frames.FindLastIndex(f =>
-                f.ToFrameRef(_manifest.Animations[resolved].Sheet) == frame);
-            if (match >= 0) start = match;
+            var wake = _manifest.Animations[resolved];
+            var wakeSheet = string.IsNullOrWhiteSpace(wake.Sheet) ? null : wake.Sheet;
+            if (frame.Sheet != wakeSheet)
+            {
+                // 跨图集没有共同格。只倒放已经显示的部分，不改清单或熟睡后的完整 Wake。
+                var curl = ActiveAnimation;
+                var reverse = curl.Frames.GetRange(0, _frameIndex + 1);
+                reverse.Reverse();
+                StartState(resolved);
+                _segment = new SpriteAnimationSpec { Sheet = curl.Sheet, Frames = reverse };
+                IsPlayingOneShot = true;
+                return;
+            }
+            // 同图集仍按最后一个匹配格接续，找不到则沿用原来从首格播放的行为。
+            start = Math.Max(0, wake.Frames.FindLastIndex(f => f.ToCoord() == frame.Coord));
         }
 
         StartState(resolved);
@@ -295,7 +312,7 @@ public sealed class SpriteTimelinePlayer
 
     private GridCoord AdvanceFrames(double deltaMs)
     {
-        var anim = _flightSegment ?? _manifest.Animations.GetValueOrDefault(CurrentState);
+        var anim = _segment ?? _manifest.Animations.GetValueOrDefault(CurrentState);
         if (anim == null || anim.Frames.Count == 0)
             return CurrentFrame;
 
@@ -339,7 +356,7 @@ public sealed class SpriteTimelinePlayer
         double remaining = _elapsedInFrame + deltaMs;
         while (true)
         {
-            double dur = frames[_frameIndex].DurationMs;
+            double dur = FrameDurationMs(anim);
             if (remaining < dur)
             {
                 _elapsedInFrame = remaining;
@@ -349,7 +366,7 @@ public sealed class SpriteTimelinePlayer
             remaining -= dur;
             if (_frameIndex >= frames.Count - 1)
             {
-                if (_flightSegment != null && CurrentState == PetActionState.Fly)
+                if (_segment != null && CurrentState == PetActionState.Fly)
                 {
                     int resume = _landingOrigin?.Hover ?? 0;
                     CancelOpening();
@@ -374,7 +391,7 @@ public sealed class SpriteTimelinePlayer
 
         CancelHeadPat();
         CancelOpening();
-        _flightSegment = null;
+        _segment = null;
         _landingOrigin = null;
         CurrentState = state;
         _frameIndex = 0;

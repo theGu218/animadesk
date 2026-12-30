@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -126,7 +127,7 @@ internal static partial class Program
     }
 
     private static void ExportPreview(System.Collections.Generic.List<BitmapSource>[] clips,
-        string[] names, int frameCount, string filename, double[]? walkOffsets = null)
+        string[] names, int frameCount, string filename, double[]? walkOffsets = null, byte delayCs = 5)
     {
         var gif = new GifBitmapEncoder();
         var bg = new SolidColorBrush(Color.FromRgb(247, 247, 255));
@@ -201,7 +202,7 @@ internal static partial class Program
                 continue;
             }
             Check(bytes[offset] == 0x2c, "预览帧格式");
-            output.Write(new byte[] { 0x21, 0xf9, 4, 0, 5, 0, 0, 0 });
+            output.Write(new byte[] { 0x21, 0xf9, 4, 0, delayCs, 0, 0, 0 });
             int start = offset, flags = bytes[offset + 9];
             offset += 10 + ((flags & 128) == 0 ? 0 : 3 * (2 << (flags & 7)));
             offset++;
@@ -567,17 +568,125 @@ internal static partial class Program
         ExportPreview(clips, ["自主起飞", "落地再托起", "短途飞行"], clips[0].Count + 8, "flight.gif");
     }
 
+    // 单独离屏检查睡眠，不创建主窗口、托盘或设置存储。
+    private static void CheckSleep(string folder, CharacterManifest model)
+    {
+        var main = Path.Combine(folder, model.Spritesheet);
+        if (!File.Exists(main))
+        {
+            Console.WriteLine($"[跳过] --sleep 缺少主图集 {main}，未渲染或导出预览。");
+            return;
+        }
+
+        // 与主窗使用同一个切片器。按实际加载结果检查，避免把中性帧回退误判成渲染成功。
+        var type = typeof(MainWindow).GetField("_slicer", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType;
+        var slicer = Activator.CreateInstance(type, main, model)!;
+        var available = (IReadOnlySet<PetActionState>)type.GetProperty("AvailableAnimations")!.GetValue(slicer)!;
+        var getFrame = type.GetMethod("GetFrame", [typeof(SpriteFrameRef)])!
+            .CreateDelegate<Func<SpriteFrameRef, BitmapSource>>(slicer);
+        var required = new[] { PetActionState.CurlUp, PetActionState.Sleep, PetActionState.Wake };
+        var missing = required.Where(s => !available.Contains(s)).ToArray();
+        foreach (var state in missing)
+        {
+            var anim = model.Animations[state];
+            Check(!File.Exists(Path.Combine(folder, anim.Sheet!)), $"图集存在但切片失败 {anim.Sheet}");
+            Check(getFrame(anim.Frames[0].ToFrameRef(anim.Sheet)) == getFrame(model.NeutralFrame.ToFrameRef(null)),
+                $"缺少 {state} 时应回退到中性帧");
+        }
+        if (missing.Length > 0)
+        {
+            Console.WriteLine($"[跳过] --sleep 缺少 {string.Join(", ", missing)}，已验证中性帧回退，未导出预览。");
+            return;
+        }
+
+        var pixels = new uint[model.CellWidth * model.CellHeight];
+        void ReadPixels(BitmapSource bitmap, uint[] buffer) =>
+            new FormatConvertedBitmap(bitmap, PixelFormats.Pbgra32, null, 0)
+                .CopyPixels(buffer, model.CellWidth * 4, 0);
+        uint[] Pose(PetActionState state, Index index)
+        {
+            var anim = model.Animations[state];
+            var buffer = new uint[pixels.Length];
+            ReadPixels(getFrame(anim.Frames[index].ToFrameRef(anim.Sheet)), buffer);
+            return buffer;
+        }
+        Check(Pose(PetActionState.CurlUp, 0).SequenceEqual(Pose(PetActionState.Idle, 0)), "蜷尾首格应与站姿一致");
+        var sleeping = Pose(PetActionState.Sleep, 0);
+        Check(Pose(PetActionState.CurlUp, ^1).SequenceEqual(sleeping), "蜷尾末格应与熟睡首格一致");
+        Check(Pose(PetActionState.Wake, 0).SequenceEqual(sleeping), "完整叫醒应从熟睡姿势开始");
+
+        const byte delayCs = 2; // 20ms 取样，保留倒放每一格。
+        var world = new WorldSnapshot([], []);
+        var clips = new List<BitmapSource>[3];
+        var checkedFrames = new HashSet<SpriteFrameRef>();
+        for (int c = 0; c < clips.Length; c++)
+        {
+            clips[c] = new();
+            var brain = new AutonomousPetBrain(100, 100, 192, 208, new Random(42));
+            brain.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var player = new SpriteTimelinePlayer(model);
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += state => { completed.Add(state); brain.NotifyOneShotCompleted(); };
+            void Step(int dt)
+            {
+                var step = brain.Step(dt, world, CompanionMode.Quiet, true, false, available);
+                if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+            }
+            Step(1);
+            brain.EnterSleep();
+            Step(1);
+            // 以蜷尾首格为零时刻。第一栏保留哈欠收尾，第三栏从熟睡开始展示。
+            int yawnMs = available.Contains(PetActionState.Yawn) ? 2500 : 0;
+            int start = c switch { 0 => -Math.Min(500, yawnMs), 2 => 3840, _ => 0 };
+            int? wakeAt = c switch { 1 => 1940, 2 => 4840, _ => null }; // 第 48 格已显示 20ms 再叫醒。
+            for (int ms = -yawnMs; ms < start + 5000; ms += 10)
+            {
+                if (ms == 0) Check(player.CurrentState == PetActionState.CurlUp, "进入蜷尾");
+                if (ms == 3840 && c != 1) Check(player.CurrentState == PetActionState.Sleep, "蜷尾接熟睡");
+                if (ms == wakeAt)
+                {
+                    var pose = player.CurrentFrameRef;
+                    brain.WakeUp();
+                    Step(1);
+                    Check(player.CurrentState == PetActionState.Wake, "响应叫醒");
+                    Check(c == 1 ? player.CurrentFrameRef == pose : player.CurrentFrameIndex == 0,
+                        "中途叫醒保持原姿，熟睡叫醒从头播放");
+                }
+                var frame = player.CurrentFrameRef;
+                var bitmap = getFrame(frame);
+                if (checkedFrames.Add(frame))
+                {
+                    ReadPixels(bitmap, pixels);
+                    Check(pixels.Any(p => p >= 0x01000000), $"睡眠动画空帧 {frame}");
+                }
+                if (ms >= start && ms % (delayCs * 10) == 0) clips[c].Add(bitmap);
+                player.Advance(10);
+                Step(10);
+            }
+            if (c == 0) Check(player.CurrentState == PetActionState.Sleep, "持续熟睡");
+            else Check(completed.TakeLast(2).SequenceEqual([PetActionState.Wake, PetActionState.Wave]) &&
+                player.CurrentState == PetActionState.Idle, "叫醒后挥手并恢复待机");
+        }
+        ExportPreview(clips, ["蜷尾入睡", "蜷尾中叫醒", "熟睡后叫醒"], clips[0].Count + 8, "sleep.gif", delayCs: delayCs);
+        Console.WriteLine($"睡眠离屏检查通过，已验证 {checkedFrames.Count} 格，预览位于 {Path.Combine(AppContext.BaseDirectory, "sleep.gif")}");
+    }
+
     // 在项目根运行。只操作独立实例和测试输出目录，不读取用户偏好。
     [STAThread]
     private static void Main()
     {
+        var folder = Path.GetFullPath("characters/gpt-dragon");
+        var model = CharacterManifest.LoadFromFile(Path.Combine(folder, "character.json"));
+        if (Environment.GetCommandLineArgs().Contains("--sleep"))
+        {
+            CheckSleep(folder, model);
+            return;
+        }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var invisible = new Style(typeof(Window));
         invisible.Setters.Add(new Setter(UIElement.OpacityProperty, 0d));
         invisible.Setters.Add(new Setter(Window.ShowActivatedProperty, false));
         invisible.Setters.Add(new Setter(Window.ShowInTaskbarProperty, false));
-        var folder = Path.GetFullPath("characters/gpt-dragon");
-        var model = CharacterManifest.LoadFromFile(Path.Combine(folder, "character.json"));
         var store = new SettingsStore(Path.Combine(AppContext.BaseDirectory, "check-settings.json"));
         var cfg = new PetSettings { ClickThroughEnabled = true, LastLeft = 365, LastTop = 125 };
         var pet = new MainWindow(model, Path.Combine(folder, model.Spritesheet), cfg, store)

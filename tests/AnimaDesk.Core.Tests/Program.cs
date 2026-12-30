@@ -31,6 +31,7 @@ public static class Program
         RunBrainTests();
         RunMotionFeelTests();
         RunPlayerUpgradeTests(jsonPath, manifest);
+        RunSleepTimelineTests(manifest);
         RunBrainUpgradeTests();
         RunHeadPatTests(manifest);
         RunPersonalityTests();
@@ -2900,6 +2901,284 @@ public static class Program
         };
     }
 
+    private static void RunSleepTimelineTests(CharacterManifest manifest)
+    {
+        Console.WriteLine("[蜷尾入睡与叫醒]");
+        var world = MakeSingleWorld(out _, out _);
+        Run("独立 CurlUp 按 12×8 顺序播放 96 格，3840ms 才进入熟睡", () =>
+        {
+            var curl = manifest.Animations[PetActionState.CurlUp];
+            Eq("animations/curl-v2.png", curl.Sheet, "入睡图集");
+            Eq(12, curl.Columns, "列数");
+            Eq(8, curl.Rows, "行数");
+            Eq(96, curl.Frames.Count, "帧数");
+            True(!curl.Loop && curl.Frames.All(f => f.DurationMs == 40), "每格 40ms，只播一次");
+
+            var (brain, player, tick) = StartCurl();
+            for (int i = 0; i < 96; i++)
+            {
+                var frame = new SpriteFrameRef(curl.Sheet, i / 12, i % 12);
+                Eq(frame, player.CurrentFrameRef, $"入睡第 {i} 格");
+                tick(39);
+                Eq(frame, player.CurrentFrameRef, $"第 {i} 格不能提前结束");
+                tick(1);
+            }
+            Eq(PetBehaviorPhase.Sleep, brain.Phase, "安静陪伴下保持睡眠");
+            Eq(PetActionState.Sleep, player.CurrentState, "蜷尾结束直接接熟睡");
+            Eq(new SpriteFrameRef("animations/nap.png", 0, 0), player.CurrentFrameRef, "熟睡第一格");
+        });
+
+        Run("熟睡叫醒完整播放 curl.png 的 30 格，1500ms 后挥手", () =>
+        {
+            var (brain, player, tick) = StartCurl();
+            tick(3840);
+            tick(1234);
+            Eq(PetActionState.Sleep, player.CurrentState, "已进入熟睡循环");
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += completed.Add;
+            brain.WakeUp();
+            tick(16);
+            for (int i = 0; i < 30; i++)
+            {
+                int cell = i < 10 ? 20 + i : 29 - i; // 先睁眼抬头，再起身
+                Eq(new SpriteFrameRef("animations/curl.png", cell / 6, cell % 6), player.CurrentFrameRef,
+                    $"熟睡叫醒第 {i} 格");
+                tick(49);
+                Eq(i, player.CurrentFrameIndex, "不截短原帧");
+                tick(1);
+            }
+            True(completed.SequenceEqual([PetActionState.Wake]), "完整叫醒仅完成一次");
+            Eq(PetActionState.Wave, player.CurrentState, "挥手回应");
+        });
+
+        Run("缺少 CurlUp 时直接熟睡，保留完整叫醒入口", () =>
+        {
+            var available = manifest.Animations.Keys.ToHashSet();
+            available.Remove(PetActionState.CurlUp);
+            var brain = NewBrain(new Random(42));
+            brain.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            BehaviorStepResult Step() => brain.Step(16, world, CompanionMode.Quiet, true, false, available);
+            Step();
+            brain.EnterSleep();
+            Eq(PetActionState.Sleep, Step().RequestedAnimation, "跳过缺失的入睡过渡");
+            brain.WakeUp();
+            Eq(PetActionState.Wake, Step().RequestedAnimation, "旧 Wake 仍可用");
+        });
+
+        Run("蜷尾途中切换停放方式不重播，缺飞行图拖起用 DragHover", () =>
+        {
+            var (brain, player, tick) = StartCurl(hasFlight: false);
+            tick(1900);
+            brain.SetParkingMode(ParkingMode.FreeHover, world, true);
+            tick(20);
+            Eq(new SpriteFrameRef("animations/curl-v2.png", 4, 0), player.CurrentFrameRef, "继续第 48 格");
+            brain.WakeUp();
+            tick(16);
+            tick(160);
+            brain.BeginDrag(800, 175);
+            tick(16);
+            Eq(PetActionState.DragHover, player.CurrentState, "拖拽悬停接管倒放");
+            brain.EndDrag(world, true);
+            tick(16);
+            Eq(PetActionState.Idle, player.CurrentState, "轻放后回到待机");
+        });
+
+        foreach (int index in new[] { 0, 5, 48, 90, 95 })
+        Run($"蜷尾第 {index} 格叫醒，原姿倒放到站姿，只完成一次 Wake 再挥手", () =>
+        {
+            var (brain, player, tick) = StartCurl();
+            tick(index * 40 + 15);
+            var pose = player.CurrentFrameRef;
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += completed.Add;
+            brain.WakeUp();
+            tick(1);
+            Eq(pose, player.CurrentFrameRef, "首格与点击时一致");
+            Eq(PetActionState.Wake, player.CurrentState, "倒放仍是叫醒动作");
+            True(player.IsPlayingOneShot, "叫醒只播一次");
+            for (int i = index; i >= 0; i--)
+            {
+                var expected = new SpriteFrameRef("animations/curl-v2.png", i / 12, i % 12);
+                Eq(expected, player.CurrentFrameRef, $"逆向第 {i} 格");
+                tick(19);
+                Eq(expected, player.CurrentFrameRef, "保留整格时长");
+                tick(1);
+            }
+            True(completed.SequenceEqual([PetActionState.Wake]), "超时前仅回调 Wake");
+            Eq(PetActionState.Wave, player.CurrentState, "站稳后立即挥手");
+            tick(1180);
+            Eq(PetBehaviorPhase.Idle, brain.Phase, "挥手结束回待机");
+            True(completed.SequenceEqual([PetActionState.Wake, PetActionState.Wave]), "不补发蜷尾结束事件");
+        });
+
+        Run("蜷尾只剩 1ms 时叫醒，慢一拍仍从屏幕末格倒放", () =>
+        {
+            var (brain, player, tick) = StartCurl();
+            tick(3839);
+            var pose = player.CurrentFrameRef;
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += completed.Add;
+            brain.WakeUp();
+            tick(100);
+            Eq(pose, player.CurrentFrameRef, "不先推进到熟睡或 Idle");
+            tick(1919);
+            Eq(new SpriteFrameRef("animations/curl-v2.png", 0, 0), player.CurrentFrameRef, "最后站姿");
+            tick(1);
+            True(completed.SequenceEqual([PetActionState.Wake]), "不补发 CurlUp，不触发安全超时");
+            Eq(PetActionState.Wave, player.CurrentState, "续接挥手");
+        });
+
+        Run("蜷尾任意格拖起立即悬停，松手收翅，不补发睡眠事件", () =>
+        {
+            for (int index = 0; index < 96; index++)
+            {
+                var (brain, player, tick) = StartCurl();
+                tick(index * 40 + 39);
+                var completed = new List<PetActionState>();
+                player.OneShotCompleted += completed.Add;
+                brain.BeginDrag(800, 175);
+                tick(16);
+                Eq(PetBehaviorPhase.Dragged, brain.Phase, $"第 {index} 格拖起");
+                Eq(PetActionState.Fly, player.CurrentState, "有飞行素材时直接悬停");
+                tick(4000);
+                Eq(0, completed.Count, "不结束已取消的蜷尾");
+                brain.EndDrag(world, true);
+                tick(16);
+                Eq(PetActionState.Land, player.CurrentState, "原地收翅");
+                tick(1000);
+                Eq(PetActionState.Idle, player.CurrentState, "原地站立");
+            }
+        });
+
+        foreach (bool drag in new[] { false, true })
+        Run($"逆向叫醒中{(drag ? "拖起" : "再次哄睡")}，取消 Wake 且不误挥手", () =>
+        {
+            foreach (int elapsed in new[] { 300, 979 })
+            {
+                var (brain, player, tick) = StartCurl();
+                tick(48 * 40);
+                brain.WakeUp();
+                tick(1);
+                tick(elapsed);
+                Eq(PetActionState.Wake, player.CurrentState, "正在倒放");
+                var completed = new List<PetActionState>();
+                player.OneShotCompleted += completed.Add;
+                if (drag) brain.BeginDrag(800, 175);
+                else brain.EnterSleep();
+                tick(16);
+                Eq(drag ? PetActionState.Fly : PetActionState.Yawn, player.CurrentState, "立即接管");
+                tick(2500);
+                Eq(drag ? PetActionState.Fly : PetActionState.CurlUp, player.CurrentState, "旧超时已失效");
+                tick(3840);
+                Eq(drag ? PetActionState.Fly : PetActionState.Sleep, player.CurrentState, "保持新状态");
+                True(!completed.Contains(PetActionState.Wake) && !completed.Contains(PetActionState.Wave),
+                    "中断后没有过期的叫醒或挥手事件");
+            }
+        });
+
+        Run("单独点播蜷尾可接管叫醒，播完回待机", () =>
+        {
+            var (brain, player, tick) = StartCurl();
+            tick(48 * 40);
+            brain.WakeUp();
+            tick(1);
+            tick(979);
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += completed.Add;
+            brain.NotifyOneShotStarted(PetActionState.CurlUp);
+            tick(16);
+            Eq(PetActionState.CurlUp, player.CurrentState, "点播接管");
+            tick(3840);
+            True(completed.SequenceEqual([PetActionState.CurlUp]), "只结束新点播的蜷尾");
+            Eq(PetBehaviorPhase.Idle, brain.Phase, "单次点播不进入熟睡");
+        });
+
+        Run("旧图集叫醒仍从 Wake 最后一个匹配格续播原时长", () =>
+        {
+            var legacy = MakeMinimalManifest();
+            legacy.Animations[PetActionState.CurlUp] = new SpriteAnimationSpec
+            {
+                Sheet = "same.png",
+                Frames = { new() { Column = 0 }, new() { Column = 1 } }
+            };
+            legacy.Animations[PetActionState.Wake] = new SpriteAnimationSpec
+            {
+                Sheet = "same.png",
+                Frames = { new() { Column = 1 }, new() { Column = 2 },
+                    new() { Column = 1, DurationMs = 57 }, new() { Column = 0 } }
+            };
+            var player = new SpriteTimelinePlayer(legacy);
+            player.Play(PetActionState.CurlUp);
+            player.Advance(150);
+            player.Play(PetActionState.Wake);
+            Eq(2, player.CurrentFrameIndex, "按旧版同图集定位");
+            player.Advance(56);
+            Eq(1, player.CurrentFrame.Column, "匹配格时长不缩短");
+            player.Advance(1);
+            Eq(0, player.CurrentFrame.Column, "沿原版 Wake 继续");
+        });
+
+        Run("旧图集未匹配姿势时仍从 Wake 首格开始", () =>
+        {
+            var legacy = MakeMinimalManifest();
+            legacy.Animations[PetActionState.CurlUp] = new SpriteAnimationSpec { Frames = { new() { Column = 3 } } };
+            legacy.Animations[PetActionState.Wake] = new SpriteAnimationSpec { Frames = { new() { Column = 5 } } };
+            var player = new SpriteTimelinePlayer(legacy);
+            player.Play(PetActionState.CurlUp);
+            player.Play(PetActionState.Wake);
+            Eq(new SpriteFrameRef(null, 0, 5), player.CurrentFrameRef, "沿用主图集旧回退");
+        });
+
+        Run("更长的独立蜷尾图集也能在叫醒超时前完成", () =>
+        {
+            var pack = MakeMinimalManifest();
+            pack.Animations[PetActionState.CurlUp] = new SpriteAnimationSpec
+            {
+                Sheet = "long.png",
+                Frames = Enumerable.Range(0, 160).Select(i => new SpriteFrameSpec
+                    { Row = i / 8, Column = i % 8, DurationMs = 30 }).ToList()
+            };
+            pack.Animations[PetActionState.Wake] = new SpriteAnimationSpec { Frames = { new() } };
+            var player = new SpriteTimelinePlayer(pack);
+            var completed = new List<PetActionState>();
+            player.OneShotCompleted += completed.Add;
+            player.Play(PetActionState.CurlUp);
+            player.Advance(4799);
+            player.Play(PetActionState.Wake);
+            Eq(new SpriteFrameRef("long.png", 19, 7), player.CurrentFrameRef, "从最后一格起身");
+            player.Advance(2099);
+            True(completed.SequenceEqual([PetActionState.Wake]), "预留一次 100ms 的行为步长");
+        });
+
+        (AutonomousPetBrain Brain, SpriteTimelinePlayer Player, Action<int> Tick) StartCurl(bool hasFlight = true)
+        {
+            var set = manifest.Animations.Keys.ToHashSet();
+            if (!hasFlight) set.Remove(PetActionState.Fly);
+            var brain = NewBrain(new Random(42));
+            brain.SetParkingMode(ParkingMode.StandInPlace, world, true);
+            var player = new SpriteTimelinePlayer(manifest);
+            player.OneShotCompleted += _ => brain.NotifyOneShotCompleted();
+            void Tick(int ms)
+            {
+                while (ms > 0)
+                {
+                    int dt = Math.Min(ms, 100);
+                    if (brain.ShouldAdvanceTimeline(player.CurrentState)) player.Advance(dt);
+                    var step = brain.Step(dt, world, CompanionMode.Quiet, true, false, set);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                    ms -= dt;
+                }
+            }
+            Tick(1);
+            brain.EnterSleep();
+            Tick(1);
+            Eq(PetActionState.Yawn, player.CurrentState, "先打哈欠");
+            Tick(2500);
+            Eq(PetActionState.CurlUp, player.CurrentState, "哈欠结束进入蜷尾");
+            return (brain, player, Tick);
+        }
+    }
+
     private static void RunPlayerUpgradeTests(string jsonPath, CharacterManifest manifest)
     {
         Console.WriteLine("[SpriteTimelinePlayer 升级 / 外挂条带]");
@@ -3008,7 +3287,7 @@ public static class Program
             Eq(PetActionState.Yawn, player.CurrentState, "先打哈欠");
             Tick(2500);
             Eq(curl, player.CurrentState, "蜷尾");
-            Tick(1300);
+            Tick(manifest.Animations[curl].Frames.Sum(f => f.DurationMs));
             Eq(PetActionState.Sleep, player.CurrentState, "趴好");
             Tick(15000);
             Eq(PetActionState.Sleep, player.CurrentState, "三次呼吸后仍熟睡");

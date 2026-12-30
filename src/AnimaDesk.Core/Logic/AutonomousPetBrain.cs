@@ -16,6 +16,9 @@ public sealed class AutonomousPetBrain
     public const double FootRatio = 0.965;
 
     private const double MaxStepMs = 100.0;        // 单帧最大步长，防卡顿穿模
+    private const int WakeTimeoutMs = 2200;
+    // 发出 Wake 请求的那一拍已扣时，播放器从下一拍才推进。再留一拍余量。
+    internal const double WakePlaybackBudgetMs = WakeTimeoutMs - 2 * MaxStepMs;
     private const double Gravity = 1350.0;         // 重力加速度 px/s²
     private const double WalkSpeed = 175.0;        // 散步速度 px/s
     private const double FallToWingMs = 220.0;     // 持续下落超过此时长自动扑翅
@@ -424,10 +427,21 @@ public sealed class AutonomousPetBrain
         if (_phase != PetBehaviorPhase.Sleep) return;
         if (_currentAnim is PetActionState.CurlUp or PetActionState.Sleep &&
             _availableAnimations?.Contains(PetActionState.Wake) == true)
-            EnterEmote(PetActionState.Wake, 2200);
+            EnterEmote(PetActionState.Wake, WakeTimeoutMs);
         else
             EnterIdle();
     }
+
+    // 窗口先收到交互，再推进上一帧，最后才由 Step 发出新动作。
+    // 已被打断的蜷尾或起身要停在屏幕上的那一格，尤其不能在最后一格抢先触发完成事件。
+    internal bool ShouldAdvanceTimeline(PetActionState playing) => playing switch
+    {
+        PetActionState.RunLeft or PetActionState.RunRight => false, // 步态按路程推进
+        PetActionState.CurlUp or PetActionState.Wake =>
+            (_phase == PetBehaviorPhase.Sleep && _sleepStage == playing) ||
+            (_phase == PetBehaviorPhase.Emote && _emoteState == playing),
+        _ => true
+    };
 
     /// <summary>
     /// 核心单帧推进（兼容旧 4 参数签名）：只有自由悬停默认允许自主飞行，不启用按清单解锁的新场景动作。

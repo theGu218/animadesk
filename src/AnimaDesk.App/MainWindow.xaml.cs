@@ -315,8 +315,7 @@ public partial class MainWindow : Window
             SyncPhysicalSize();
 
         // 先结束上一帧的动作，让互动完成回调在本帧就能恢复悬停，避免闪过站立帧。
-        bool walking = _player.CurrentState is PetActionState.RunLeft or PetActionState.RunRight;
-        if (!walking) _player.Advance(deltaMs);
+        if (_brain.ShouldAdvanceTimeline(_player.CurrentState)) _player.Advance(deltaMs);
         _brain.HoldingPose = _player.Patting;
         var prevPhase = _brain.Phase;
         var step = _brain.Step(
