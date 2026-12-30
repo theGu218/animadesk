@@ -59,6 +59,8 @@ internal static partial class Program
                 int index = 0;
                 clips[row % 3] = new();
                 names[row % 3] = item.Header.ToString()!;
+                bool stretch = names[row % 3] == "伸个懒腰";
+                int leftTail = 0;
                 for (int ms = 0; ms <= 4000; ms += 50)
                 {
                     player.Advance(50);
@@ -73,9 +75,23 @@ internal static partial class Program
                         Check(pixels[y * 384] == 0 && pixels[y * 384 + 383] == 0, "左右边缘保持透明");
                     for (int x = 0; x < 384; x++)
                         Check(pixels[x] == 0 && pixels[415 * 384 + x] == 0, "上下边缘保持透明");
-                    for (int y = 315; y < 360; y++)
-                    for (int x = 247; x < 299; x++)
-                        Check(pixels[y * 384 + x] >= 0xc0000000, $"裙摆和尾巴断开 {x},{y}，{item.Header} / {ms}");
+                    if (stretch)
+                    {
+                        // 新动作里尾巴从右边绕到左边，检查裙摆宽度和尾尖实际位移。
+                        for (int y = 315; y < 360; y++)
+                            Check(Enumerable.Range(0, 384).Count(x => pixels[y * 384 + x] >= 0xc0000000) >= 85,
+                                $"伸懒腰衣摆破损 {y} / {ms}");
+                        if (ms is >= 1400 and <= 2300)
+                            for (int y = 200; y < 350; y++)
+                            for (int x = 0; x < 46; x++)
+                                if (pixels[y * 384 + x] >= 0xc0000000) leftTail++;
+                    }
+                    else
+                    {
+                        for (int y = 315; y < 360; y++)
+                        for (int x = 247; x < 299; x++)
+                            Check(pixels[y * 384 + x] >= 0xc0000000, $"裙摆和尾巴断开 {x},{y}，{item.Header} / {ms}");
+                    }
                     if (export || ms % 250 == 0)
                     {
                         var snapshot = BitmapSource.Create(384, 416, 96, 96, PixelFormats.Pbgra32, null, pixels, 384 * 4);
@@ -85,6 +101,7 @@ internal static partial class Program
                             dc.DrawImage(snapshot, new Rect(index++ * 192, row * 208, 192, 208));
                     }
                 }
+                if (stretch) Check(leftTail > 1000, "抬手后应看到视频中的尾尖绕到左边");
                 Check(index >= 5 && brain.Phase == PetBehaviorPhase.Idle, "完整播放并回到原地");
                 if (export && (row % 3 == 2 || row == menu.Items.Count - 1))
                 {

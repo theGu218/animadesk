@@ -462,7 +462,9 @@ public sealed class AutonomousPetBrain
                 break;
             case PetBehaviorPhase.Emote:
                 bool daily = DailyPose.HasValue;
-                if (daily) _dailyElapsed += dtMs;
+                // 视频收势时固定被打断的相位，由强度决定回到起点还是前进到终点。
+                if (daily && !(_lastDaily == DailyGesture.BodyStretch && _queuedDaily != null))
+                    _dailyElapsed += dtMs;
                 _emoteMs -= dtMs;
                 if (daily && !CanPlayDaily)
                     EnterIdle();

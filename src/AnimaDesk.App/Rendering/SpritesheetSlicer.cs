@@ -18,6 +18,7 @@ internal sealed class SpritesheetSlicer
     private readonly BitmapSource[,] _mainCells;
     private readonly Dictionary<string, BitmapSource[,]> _externalSheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly GridCoord _neutralCoord;
+    private readonly string _characterDirectory;
     private readonly HashSet<PetActionState> _availableAnimations = new();
 
     public int Rows { get; }
@@ -42,6 +43,7 @@ internal sealed class SpritesheetSlicer
         _mainCells = SliceBitmap(imagePath, Rows, Columns, CellWidth, CellHeight);
 
         string characterDir = Path.GetFullPath(Path.GetDirectoryName(imagePath) ?? AppContext.BaseDirectory);
+        _characterDirectory = characterDir;
         foreach (var (state, anim) in manifest.Animations)
         {
             if (string.IsNullOrWhiteSpace(anim.Sheet))
@@ -84,6 +86,22 @@ internal sealed class SpritesheetSlicer
         {
             // 单个外挂动作图损坏或尺寸未对齐时不拖垮主桌宠启动，仅跳过该扩展动作。
             return false;
+        }
+    }
+
+    // 仅供内置龙娘已知的动作条带使用。缺图时仍可播放原有的骨骼动作。
+    internal BitmapSource[]? DragonClip(string file, int columns, int rows)
+    {
+        var path = Path.Combine(_characterDirectory, "animations", file);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return SliceBitmap(path, rows, columns, 384, 416).Cast<BitmapSource>().ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException
+            or FileFormatException or InvalidDataException or System.Runtime.InteropServices.COMException)
+        {
+            return null;
         }
     }
 

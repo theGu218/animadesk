@@ -264,6 +264,30 @@ public static class Program
             True(!b.PlayDaily(DailyGesture.TailPeek), "悬停不播站姿");
         });
 
+        Run("伸懒腰点播打断时沿最近一端收回，不越过最高点", () =>
+        {
+            foreach (int first in new[] { 12, 35, 37, 56 })
+            {
+                var b = NewBrain();
+                LandOn(b, floor, world, true, 800);
+                b.DailyGesturesEnabled = true;
+                void Tick() => b.Step(50, world, CompanionMode.Lively, true, false, set);
+                b.PlayDaily(DailyGesture.BodyStretch);
+                for (int i = 0; i < first; i++) Tick();
+                double start = b.DailyPose!.Value.StretchProgress;
+                b.PlayDaily(DailyGesture.HeadTilt);
+                for (int i = 0; i < 4; i++)
+                {
+                    Tick();
+                    double next = b.DailyPose!.Value.StretchProgress;
+                    True(start < .5 ? next < start : next > start, "朝同一端连续收势");
+                    start = next;
+                }
+                Tick();
+                Eq(DailyGesture.HeadTilt, b.DailyPose!.Value.Kind, "继续最新点播");
+            }
+        });
+
         Run("瞄尾巴中途被拖起时清空待播动作", () =>
         {
             var b = NewBrain();

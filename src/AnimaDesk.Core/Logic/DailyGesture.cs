@@ -9,6 +9,15 @@ internal enum DailyGesture
 
 internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, double Strength)
 {
+    internal double StretchProgress
+    {
+        get
+        {
+            double t = Math.Clamp(Seconds * 1000 / DurationMs(DailyGesture.BodyStretch), 0, 1);
+            return t < .5 ? t * Strength : 1 - (1 - t) * Strength;
+        }
+    }
+
     internal static double DurationMs(DailyGesture kind) => kind switch
     {
         DailyGesture.TailPeek => 2950,

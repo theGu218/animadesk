@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AnimaDesk.App.Native;
 using AnimaDesk.App.Rendering;
@@ -46,6 +47,7 @@ public partial class MainWindow : Window
     private readonly PetSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly SpritesheetSlicer _slicer;
+    private readonly Lazy<BitmapSource[]?> _stretchFrames;
     private readonly SpriteTimelinePlayer _player;
     private readonly SpriteTimelinePlayer _flightEyes;
     private readonly GazeTracker _gazeTracker;
@@ -112,6 +114,7 @@ public partial class MainWindow : Window
         _settingsStore = settingsStore;
 
         _slicer = new SpritesheetSlicer(spritesheetPath, _manifest);
+        _stretchFrames = new(() => HasDragonRig ? _slicer.DragonClip("stretch-v1.png", 10, 10) : null);
         _motionFeel.FlightIncludesHover = _slicer.AvailableAnimations.Contains(PetActionState.Fly)
             && _manifest.Animations[PetActionState.Fly].BakedMotion;
         _player = new SpriteTimelinePlayer(_manifest);
@@ -492,6 +495,11 @@ public partial class MainWindow : Window
         if (_brain?.DailyPose is { } pose)
         {
             _lastRenderedFrame = null;
+            if (pose.Kind == DailyGesture.BodyStretch && _stretchFrames.Value is { } frames)
+            {
+                SpriteImage.Source = frames[(int)Math.Round(pose.StretchProgress * (frames.Length - 1))];
+                return;
+            }
             SpriteImage.Source = Poses.Daily(_slicer.GetFrame(new GridCoord(0, 0)),
                 _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)), pose);
             return;
