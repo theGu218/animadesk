@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AnimaDesk.App;
+using AnimaDesk.App.Rendering;
 using AnimaDesk.Core.Logic;
 using AnimaDesk.Core.Models;
 using Forms = System.Windows.Forms;
@@ -505,7 +506,8 @@ internal static partial class Program
             ExportPreview(clips, ["优雅慢走", "普通步态", "慵懒 · 二倍慢放"], clips[2].Count + 9, "walk.gif");
         if (Environment.GetCommandLineArgs().Contains("--motions"))
         {
-            var stretch = Field<Lazy<BitmapSource[]?>>(pet, "_stretchFrames").Value!;
+            var stretch = Field<SpritesheetSlicer>(pet, "_slicer").StretchFrames
+                ?? throw new InvalidOperationException("未载入伸懒腰图集");
             var frames = clips[1].Concat(clips[0]).ToList();
             var still = Enumerable.Range(0, frames.Count).Select(i =>
                 stretch[(int)Math.Round(Math.Clamp((i - 17) * 50 / 3650.0, 0, 1) * 99)]).ToList();
@@ -579,18 +581,15 @@ internal static partial class Program
         }
 
         // 与主窗使用同一个切片器。按实际加载结果检查，避免把中性帧回退误判成渲染成功。
-        var type = typeof(MainWindow).GetField("_slicer", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType;
-        var slicer = Activator.CreateInstance(type, main, model)!;
-        var available = (IReadOnlySet<PetActionState>)type.GetProperty("AvailableAnimations")!.GetValue(slicer)!;
-        var getFrame = type.GetMethod("GetFrame", [typeof(SpriteFrameRef)])!
-            .CreateDelegate<Func<SpriteFrameRef, BitmapSource>>(slicer);
+        var slicer = new SpritesheetSlicer(main, model);
+        var available = slicer.AvailableAnimations;
         var required = new[] { PetActionState.CurlUp, PetActionState.Sleep, PetActionState.Wake };
         var missing = required.Where(s => !available.Contains(s)).ToArray();
         foreach (var state in missing)
         {
             var anim = model.Animations[state];
             Check(!File.Exists(Path.Combine(folder, anim.Sheet!)), $"图集存在但切片失败 {anim.Sheet}");
-            Check(getFrame(anim.Frames[0].ToFrameRef(anim.Sheet)) == getFrame(model.NeutralFrame.ToFrameRef(null)),
+            Check(slicer.GetFrame(anim.Frames[0].ToFrameRef(anim.Sheet)) == slicer.GetFrame(model.NeutralFrame.ToFrameRef(null)),
                 $"缺少 {state} 时应回退到中性帧");
         }
         if (missing.Length > 0)
@@ -607,7 +606,8 @@ internal static partial class Program
         {
             var anim = model.Animations[state];
             var buffer = new uint[pixels.Length];
-            ReadPixels(getFrame(anim.Frames[index].ToFrameRef(anim.Sheet)), buffer);
+            ReadPixels(slicer.GetFrame(anim.Frames[index].ToFrameRef(anim.Sheet)), buffer);
+            Check(slicer.AvailableAnimations.Contains(state), $"睡眠动作 {state} 解码失败");
             return buffer;
         }
         Check(Pose(PetActionState.CurlUp, 0).SequenceEqual(Pose(PetActionState.Idle, 0)), "蜷尾首格应与站姿一致");
@@ -629,7 +629,7 @@ internal static partial class Program
             player.OneShotCompleted += state => { completed.Add(state); brain.NotifyOneShotCompleted(); };
             void Step(int dt)
             {
-                var step = brain.Step(dt, world, CompanionMode.Quiet, true, false, available);
+                var step = brain.Step(dt, world, CompanionMode.Quiet, true, false, slicer.AvailableAnimations);
                 if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
             }
             Step(1);
@@ -653,7 +653,8 @@ internal static partial class Program
                         "中途叫醒保持原姿，熟睡叫醒从头播放");
                 }
                 var frame = player.CurrentFrameRef;
-                var bitmap = getFrame(frame);
+                var bitmap = slicer.GetFrame(frame);
+                Check(slicer.AvailableAnimations.SetEquals(available), "睡眠检查时不允许用中性帧代替解码失败的动作");
                 if (checkedFrames.Add(frame))
                 {
                     ReadPixels(bitmap, pixels);
@@ -675,8 +676,19 @@ internal static partial class Program
     [STAThread]
     private static void Main()
     {
-        var folder = Path.GetFullPath("characters/gpt-dragon");
-        var model = CharacterManifest.LoadFromFile(Path.Combine(folder, "character.json"));
+        var model = CharacterManifest.LoadFromFile("characters/gpt-dragon/character.json");
+        // 独立工作树只带清单时，可从本机角色目录只读取图。输出仍写到检查程序目录。
+        var folder = Path.GetFullPath(Environment.GetEnvironmentVariable("ANIMADESK_CHECK_ASSETS") ?? "characters/gpt-dragon");
+        if (Environment.GetCommandLineArgs().Contains("--cache"))
+        {
+            try { CheckSheetCache(folder, model); }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--sleep"))
         {
             CheckSleep(folder, model);
@@ -693,6 +705,9 @@ internal static partial class Program
             { Opacity = 0, ShowActivated = false };
         try
         {
+            var slicer = Field<SpritesheetSlicer>(pet, "_slicer");
+            ReportMemory("主窗构造后", slicer.CachedSheetCount);
+            Check(slicer.LoadAttempts == 0, "主窗构造时不应解码行走或其他外挂图集");
             pet.Show();
             Flush();
             var brain = Field<AutonomousPetBrain>(pet, "_brain");

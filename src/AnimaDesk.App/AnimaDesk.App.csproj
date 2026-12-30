@@ -14,5 +14,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\AnimaDesk.Core\AnimaDesk.Core.csproj" />
+    <InternalsVisibleTo Include="AnimaDesk.App.Checks" />
   </ItemGroup>
 </Project>

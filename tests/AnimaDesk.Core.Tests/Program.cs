@@ -24,6 +24,7 @@ public static class Program
         Console.WriteLine();
 
         RunManifestTests(jsonPath, manifest);
+        RunPngSheetTests();
         RunBlinkTests();
         RunGazeTests(manifest);
         RunPlayerTests(manifest);
@@ -52,6 +53,35 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunPngSheetTests()
+    {
+        // 1×1 灰度带透明度，独立于角色原画和 WPF。
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        static bool Fits(byte[] data, long width = 1, long height = 1) =>
+            PngSheet.Fits(new MemoryStream(data), width, height);
+
+        Run("PNG 轻校验仅查边界，不解码中间的图像数据", () =>
+        {
+            True(Fits(png), "正常 1×1 PNG 应可用");
+            var brokenPixels = png.ToArray();
+            brokenPixels[41] = 0;
+            True(Fits(brokenPixels), "像素损坏留给首次解码处理");
+            True(!Fits(png, 2) && !Fits(png, 1, 2), "宽高不足");
+            True(!Fits(png, (long)int.MaxValue * 2) && !Fits(png, 0), "异常网格尺寸");
+        });
+        Run("PNG 轻校验拒绝签名、IHDR、校验码损坏及截断", () =>
+        {
+            foreach (int offset in new[] { 0, 7, 11, 12, 19, 23, 28, 32, png.Length - 1 })
+            {
+                var damaged = png.ToArray();
+                damaged[offset] ^= 1;
+                True(!Fits(damaged), $"损坏位置 {offset}");
+            }
+            foreach (int size in new[] { 0, 8, 24, 32, 33, png.Length - 1 })
+                True(!Fits(png[..size]), $"截断至 {size} 字节");
+        });
     }
 
     private static void RunSeatBlendTests(CharacterManifest manifest)

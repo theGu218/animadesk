@@ -16,8 +16,10 @@ internal sealed partial class PoseRenderer(BitmapSource? dressReference)
     private readonly uint[] _output = new uint[W * H];
     private readonly WriteableBitmap _frame = new(W, H, 96, 96, PixelFormats.Pbgra32, null);
     private readonly (double X, double Y)[,] _joints = new (double, double)[H / Grid + 1, W / Grid + 1];
-    private BitmapSource? _source;
-    private BitmapSource? _closedEyes;
+    // 这里只需判断像素缓冲能否复用。强引用一格 CroppedBitmap 会连带保留已淘汰的整张图。
+    private readonly WeakReference<BitmapSource?> _source = new(null);
+    private readonly WeakReference<BitmapSource?> _closedEyes = new(null);
+    private bool _hadEyes;
 
     private static int SupportShoe(int direction, int index)
     {
@@ -45,13 +47,16 @@ internal sealed partial class PoseRenderer(BitmapSource? dressReference)
     {
         if (pose.PixelWidth != W || pose.PixelHeight != H ||
             (eyes != null && (eyes.PixelWidth != W || eyes.PixelHeight != H))) return false;
-        if (_source == pose && _closedEyes == eyes) return true;
+        if (_source.TryGetTarget(out var source) && source == pose &&
+            (_hadEyes ? _closedEyes.TryGetTarget(out var closed) && closed == eyes : eyes == null))
+            return true;
         new FormatConvertedBitmap(pose, PixelFormats.Pbgra32, null, 0).CopyPixels(_pose, W * 4, 0);
         if (eyes != null)
             new FormatConvertedBitmap(eyes, PixelFormats.Pbgra32, null, 0).CopyPixels(_eyes, W * 4, 0);
         Array.Copy(_pose, _texture, _pose.Length);
-        _source = pose;
-        _closedEyes = eyes;
+        _source.SetTarget(pose);
+        _closedEyes.SetTarget(eyes);
+        _hadEyes = eyes != null;
         return true;
     }
 

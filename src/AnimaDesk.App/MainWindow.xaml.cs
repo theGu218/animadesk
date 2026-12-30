@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AnimaDesk.App.Native;
 using AnimaDesk.App.Rendering;
@@ -47,8 +46,6 @@ public partial class MainWindow : Window
     private readonly PetSettings _settings;
     private readonly SettingsStore _settingsStore;
     private readonly SpritesheetSlicer _slicer;
-    private readonly Lazy<BitmapSource[]?> _stretchFrames;
-    private readonly BitmapSource[]? _walkFrames;
     private readonly SpriteTimelinePlayer _player;
     private readonly SpriteTimelinePlayer _flightEyes;
     private readonly GazeTracker _gazeTracker;
@@ -115,10 +112,6 @@ public partial class MainWindow : Window
         _settingsStore = settingsStore;
 
         _slicer = new SpritesheetSlicer(spritesheetPath, _manifest);
-        _stretchFrames = new(() => HasDragonRig ? _slicer.DragonClip("stretch-v1.png", 10, 10) : null);
-        if (HasDragonRig && _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
-            _slicer.AvailableAnimations.Contains(PetActionState.RunRight))
-            _walkFrames = _slicer.DragonClip("walk-v1.png", 16, 8);
         _motionFeel.FlightIncludesHover = _slicer.AvailableAnimations.Contains(PetActionState.Fly)
             && _manifest.Animations[PetActionState.Fly].BakedMotion;
         _player = new SpriteTimelinePlayer(_manifest);
@@ -194,7 +187,9 @@ public partial class MainWindow : Window
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         _brain = new AutonomousPetBrain(rect.Left, rect.Top, rect.Width, rect.Height);
         _brain.DailyGesturesEnabled = HasDragonRig;
-        _brain.RecordedWalkEnabled = _walkFrames != null;
+        _brain.RecordedWalkEnabled = HasDragonRig && _slicer.HasWalkClip &&
+            _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
+            _slicer.AvailableAnimations.Contains(PetActionState.RunRight);
         if (HasDragonRig && _motionFeel.FlightIncludesHover &&
             _slicer.AvailableAnimations.Contains(PetActionState.Land))
         {
@@ -250,6 +245,7 @@ public partial class MainWindow : Window
         {
             _tickTimer.Stop();
             _stopwatch.Stop();
+            _slicer.TrimIdle(Environment.TickCount64, immediate: true);
             _bubble?.Hide();
             ResetIdleEffects();
             _motionFeel.Reset();
@@ -310,7 +306,10 @@ public partial class MainWindow : Window
 
         _worldAgeMs += deltaMs;
         if (_worldAgeMs >= CaptureIntervalMs)
+        {
             CaptureWorld();
+            _slicer.TrimIdle(Environment.TickCount64);
+        }
         if (_dpiChanged)
             SyncPhysicalSize();
 
@@ -366,6 +365,7 @@ public partial class MainWindow : Window
             _gazeTracker.Reset();
         }
 
+        int beforeLoad = _slicer.LoadAttempts;
         // 站坐交接时脸随颈部下沉，固定位置的眼皮要等坐稳后才能叠加。
         bool flying = _player.CurrentState == PetActionState.Fly;
         bool seated = _player.CurrentState == PetActionState.SitDangle && _brain.SeatTransition(_player) == null;
@@ -377,7 +377,7 @@ public partial class MainWindow : Window
             if (_flightEyes.IsPlayingOneShot) _flightEyes.Advance(deltaMs);
             if (_blinkController.Tick(deltaMs, !_flightEyes.IsPlayingOneShot))
                 _flightEyes.Play(PetActionState.FlyBlink);
-            FlightEyes.Source = _flightEyes.IsPlayingOneShot ? _slicer.GetFrame(_flightEyes.CurrentFrameRef) : null;
+            FlightEyes.Source = _flightEyes.IsPlayingOneShot ? _slicer.GetOverlayFrame(_flightEyes.CurrentFrameRef) : null;
         }
         else
         {
@@ -397,6 +397,8 @@ public partial class MainWindow : Window
         ApplyMotionTransform(motion);
 
         RenderFrame(frameToRender);
+        // 首次同步解码消耗的时间不能让下一次 Tick 越过开头几格。
+        if (_slicer.LoadAttempts != beforeLoad) _stopwatch.Restart();
         if (_bubble?.IsVisible == true)
         {
             if (step.Phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fly or PetBehaviorPhase.Fall
@@ -501,12 +503,12 @@ public partial class MainWindow : Window
         if (_brain?.DailyPose is { } pose)
         {
             _lastRenderedFrame = null;
-            if (pose.Kind == DailyGesture.BodyStretch && _stretchFrames.Value is { } frames)
+            if (pose.Kind == DailyGesture.BodyStretch && HasDragonRig && _slicer.StretchFrames is { } frames)
             {
                 SpriteImage.Source = frames[(int)Math.Round(pose.StretchProgress * (frames.Length - 1))];
                 return;
             }
-            SpriteImage.Source = Poses.Daily(_slicer.GetFrame(new GridCoord(0, 0)),
+            SpriteImage.Source = Poses.Daily(_slicer.GetFrame(new SpriteFrameRef(null, 0, 0)),
                 _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)), pose);
             return;
         }
@@ -515,7 +517,8 @@ public partial class MainWindow : Window
             int columns = anim.Columns ?? _manifest.Columns;
             var eyes = new SpriteFrameRef(anim.Sheet, cell / columns, cell % columns);
             _lastRenderedFrame = null;
-            SpriteImage.Source = Poses.Render(_slicer.GetFrame(frameRef), _slicer.GetFrame(eyes),
+            var body = _slicer.GetFrame(frameRef);
+            SpriteImage.Source = Poses.Render(body, _slicer.GetOverlayFrame(eyes) ?? body,
                 _player.CurrentState, _player.PatElapsedMs);
             return;
         }
@@ -524,10 +527,15 @@ public partial class MainWindow : Window
         {
             int direction = _player.CurrentState == PetActionState.RunRight ? 1 : -1;
             _lastRenderedFrame = null;
-            if (_walkFrames != null && _brain.RecordedWalkFrame is int index)
+            if (_brain.RecordedWalkEnabled && _brain.RecordedWalkFrame is int index)
             {
-                SpriteImage.Source = _walkFrames[index];
-                return;
+                if (_slicer.WalkFrames is { } walk)
+                {
+                    SpriteImage.Source = walk[index];
+                    return;
+                }
+                // 头部正常但像素损坏时，从这一帧起恢复原来的骨骼步态。
+                _brain.RecordedWalkEnabled = false;
             }
             if (HasDragonRig && _brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
                 look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)
@@ -542,7 +550,7 @@ public partial class MainWindow : Window
         if (HasDragonRig && _player.CurrentState == PetActionState.Blink)
         {
             _lastRenderedFrame = null;
-            SpriteImage.Source = Poses.Blink(_slicer.GetFrame(new GridCoord(0, 0)),
+            SpriteImage.Source = Poses.Blink(_slicer.GetFrame(new SpriteFrameRef(null, 0, 0)),
                 _slicer.GetFrame(new GridCoord(0, 1)), _slicer.GetFrame(new GridCoord(0, 2)),
                 _player.CurrentFrameIndex, _player.FrameProgress);
             return;
@@ -770,14 +778,19 @@ public partial class MainWindow : Window
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
         actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
         actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
-        if (_slicer.AvailableAnimations.Contains(PetActionState.Yawn))
-            actionRoot.Items.Add(MakeActionItem("困了，打个哈欠", PetActionState.Yawn));
-        if (_slicer.AvailableAnimations.Contains(PetActionState.SitDangle))
-            actionRoot.Items.Add(MakeActionItem("坐着晃腿", PetActionState.SitDangle));
-        if (_slicer.AvailableAnimations.Contains(PetActionState.ReadBook))
-            actionRoot.Items.Add(MakeActionItem("捧书看书", PetActionState.ReadBook));
-        if (_slicer.AvailableAnimations.Contains(PetActionState.Coding))
-            actionRoot.Items.Add(MakeActionItem("认真写代码", PetActionState.Coding));
+        void AddOptionalAction(string label, PetActionState state)
+        {
+            if (!_slicer.AvailableAnimations.Contains(state)) return;
+            var item = MakeActionItem(label, state);
+            actionRoot.Items.Add(item);
+            // 有些损坏只有首次解码才能发现，重新打开菜单时同步可用性。
+            menu.Opened += (_, _) => item.Visibility =
+                _slicer.AvailableAnimations.Contains(state) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        AddOptionalAction("困了，打个哈欠", PetActionState.Yawn);
+        AddOptionalAction("坐着晃腿", PetActionState.SitDangle);
+        AddOptionalAction("捧书看书", PetActionState.ReadBook);
+        AddOptionalAction("认真写代码", PetActionState.Coding);
         _menuFly.Click += (_, _) => FlyElsewhere();
         actionRoot.Items.Add(_menuFly);
         actionRoot.Items.Add(new Separator());

@@ -5,29 +5,50 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AnimaDesk.App.Native;
+using AnimaDesk.Core.Logic;
 using AnimaDesk.Core.Models;
 
 namespace AnimaDesk.App.Rendering;
 
-/// <summary>
-/// 精灵图无损切片缓存：启动时一次性把主图集及所有已就绪的外挂动作条带（animations/*.png）
-/// 按网格切成 Freeze 后的 CroppedBitmap，渲染切帧零 IO、零 GC 抖动，完整保留 2x 原画清晰度。
-/// </summary>
+/// <summary>主图常驻。外挂启动时只登记网格，首次取帧时解码并冻结整套切片。</summary>
 internal sealed class SpritesheetSlicer
 {
-    private readonly BitmapSource[,] _mainCells;
-    private readonly Dictionary<string, BitmapSource[,]> _externalSheets = new(StringComparer.OrdinalIgnoreCase);
+    private const int Capacity = 2;
+    private const int IdleMs = 30_000;
+    private readonly record struct Grid(int Columns, int Rows, int Width, int Height);
+
+    private sealed class Sheet(string path, Grid grid)
+    {
+        internal readonly string Path = path;
+        internal Grid Grid = grid;
+        internal readonly List<PetActionState> Actions = [];
+        internal BitmapSource[]? Cells;
+        internal long LastUsed;
+        internal bool Failed;
+    }
+
+    private readonly BitmapSource[] _mainCells;
     private readonly GridCoord _neutralCoord;
-    private readonly string _characterDirectory;
-    private readonly HashSet<PetActionState> _availableAnimations = new();
+    private readonly string _root;
+    private readonly Dictionary<string, Sheet> _sheets = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Sheet? _walk, _stretch;
+    // 从最久未用到最新。只在锁内移动引用，命中时不创建节点或重新切图。
+    private readonly List<Sheet> _cache = new(Capacity);
+    private Sheet? _playing;
+    private volatile HashSet<PetActionState> _availableAnimations = [];
 
     public int Rows { get; }
     public int Columns { get; }
     public int CellWidth { get; }
     public int CellHeight { get; }
 
-    /// <summary>当前素材真实存在并成功加载的动作集合（供大脑按需解锁新动作）。</summary>
+    /// <summary>通过轻校验的动作。首次解码发现坏图后，同时撤销共用该图的动作。</summary>
     public IReadOnlySet<PetActionState> AvailableAnimations => _availableAnimations;
+    internal int CachedSheetCount { get { lock (_cache) return _cache.Count; } }
+    internal int LoadAttempts { get; private set; }
+    internal bool HasWalkClip => _walk is { Failed: false };
+    internal BitmapSource[]? WalkFrames => GetCells(_walk, playing: true);
+    internal BitmapSource[]? StretchFrames => GetCells(_stretch, playing: true);
 
     public SpritesheetSlicer(string imagePath, CharacterManifest manifest)
     {
@@ -39,82 +60,150 @@ internal sealed class SpritesheetSlicer
         CellWidth = manifest.CellWidth;
         CellHeight = manifest.CellHeight;
         _neutralCoord = manifest.NeutralFrame.ToCoord();
+        _root = Path.GetDirectoryName(Path.GetFullPath(imagePath))!.TrimEnd(Path.DirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
 
-        _mainCells = SliceBitmap(imagePath, Rows, Columns, CellWidth, CellHeight);
+        using (var file = File.OpenRead(imagePath))
+            _mainCells = SliceBitmap(file, new(Columns, Rows, CellWidth, CellHeight));
 
-        string characterDir = Path.GetFullPath(Path.GetDirectoryName(imagePath) ?? AppContext.BaseDirectory);
-        _characterDirectory = characterDir;
         foreach (var (state, anim) in manifest.Animations)
         {
-            if (string.IsNullOrWhiteSpace(anim.Sheet))
+            if (!string.IsNullOrWhiteSpace(anim.Sheet))
             {
-                _availableAnimations.Add(state);
-                continue;
+                var grid = new Grid(anim.Columns ?? anim.Frames.Max(f => f.Column) + 1,
+                    anim.Rows ?? anim.Frames.Max(f => f.Row) + 1,
+                    anim.CellWidth ?? CellWidth, anim.CellHeight ?? CellHeight);
+                var sheet = Register(anim.Sheet.Trim(), grid);
+                if (sheet == null) continue;
+                sheet.Actions.Add(state);
             }
+            _availableAnimations.Add(state);
+        }
 
-            if (TryLoadExternalSheet(characterDir, anim, manifest))
-                _availableAnimations.Add(state);
+        if (manifest.Id == "gpt-dragon")
+        {
+            _walk = Register("animations/walk-v1.png", new(16, 8, 384, 416));
+            _stretch = Register("animations/stretch-v1.png", new(10, 10, 384, 416));
         }
     }
 
-    private bool TryLoadExternalSheet(string characterDir, SpriteAnimationSpec anim, CharacterManifest manifest)
+    private Sheet? Register(string key, Grid grid)
     {
-        string sheetKey = anim.Sheet!.Trim();
-        if (_externalSheets.ContainsKey(sheetKey))
-            return true;
-
-        string normalizedRoot = characterDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                                + Path.DirectorySeparatorChar;
-        string fullPath = Path.GetFullPath(Path.Combine(characterDir, sheetKey));
-        // 防路径穿越：外挂动作图必须严格位于当前角色目录内。
-        if (!fullPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!File.Exists(fullPath))
-            return false;
-
-        int rows = anim.Rows ?? (anim.Frames.Max(f => f.Row) + 1);
-        int cols = anim.Columns ?? (anim.Frames.Max(f => f.Column) + 1);
-        int cellW = anim.CellWidth ?? manifest.CellWidth;
-        int cellH = anim.CellHeight ?? manifest.CellHeight;
-
+        if (Path.IsPathRooted(key) || key.Contains(':') ||
+            grid.Columns <= 0 || grid.Rows <= 0 || grid.Width <= 0 || grid.Height <= 0)
+            return null;
         try
         {
-            _externalSheets[sheetKey] = SliceBitmap(fullPath, rows, cols, cellW, cellH);
-            return true;
+            string path = Path.GetFullPath(key, _root);
+            if (!path.StartsWith(_root, StringComparison.OrdinalIgnoreCase)) return null;
+            // 同一文件可以被不同动作、路径拼写或不同的帧子集引用。只在登记时解析路径。
+            var sheet = _sheets.Values.FirstOrDefault(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (sheet != null)
+            {
+                var old = sheet.Grid;
+                if (old.Width != grid.Width || old.Height != grid.Height) return null;
+                grid = grid with { Columns = Math.Max(old.Columns, grid.Columns), Rows = Math.Max(old.Rows, grid.Rows) };
+            }
+            if (sheet == null || grid != sheet.Grid)
+            {
+                using var file = OpenSheet(path, grid);
+                sheet ??= new Sheet(path, grid);
+                sheet.Grid = grid;
+            }
+            _sheets[key] = sheet;
+            return sheet;
+        }
+        catch (Exception ex) when (IsAssetError(ex)) { return null; }
+    }
+
+    private FileStream OpenSheet(string filePath, Grid grid)
+    {
+        // 每次冷加载重新核对文件和中间目录，防止热替换后通过链接跳出角色目录。
+        for (string path = filePath; path.Length > _root.Length; path = Path.GetDirectoryName(path)!)
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("外挂图集路径不能经过链接。");
+
+        var file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize: 1);
+        try
+        {
+            if (!PngSheet.Fits(file, (long)grid.Columns * grid.Width, (long)grid.Rows * grid.Height))
+                throw new InvalidDataException("外挂图集不是有效 PNG 或尺寸不足。");
+            file.Position = 0;
+            return file;
         }
         catch
         {
-            // 单个外挂动作图损坏或尺寸未对齐时不拖垮主桌宠启动，仅跳过该扩展动作。
-            return false;
+            file.Dispose();
+            throw;
         }
     }
 
-    // 仅供内置龙娘已知的动作条带使用。缺图时仍可播放原有的骨骼动作。
-    internal BitmapSource[]? DragonClip(string file, int columns, int rows)
+    private static bool IsAssetError(Exception ex) => ex is IOException or UnauthorizedAccessException
+        or ArgumentException or NotSupportedException or InvalidOperationException or FormatException
+        or InvalidDataException or OverflowException or System.Runtime.InteropServices.COMException;
+
+    private BitmapSource[]? GetCells(Sheet? sheet, bool playing)
     {
-        var path = Path.Combine(_characterDirectory, "animations", file);
-        if (!File.Exists(path)) return null;
-        try
+        lock (_cache)
         {
-            return SliceBitmap(path, rows, columns, 384, 416).Cast<BitmapSource>().ToArray();
-        }
-        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException
-            or FileFormatException or InvalidDataException or System.Runtime.InteropServices.COMException)
-        {
-            return null;
+            if (playing) _playing = sheet;
+            if (sheet == null || sheet.Failed) return null;
+            if (sheet.Cells == null)
+            {
+                LoadAttempts++;
+                try
+                {
+                    using var file = OpenSheet(sheet.Path, sheet.Grid);
+                    sheet.Cells = SliceBitmap(file, sheet.Grid);
+                }
+                catch (Exception ex) when (IsAssetError(ex))
+                {
+                    // 坏图不逐帧重试。替换快照，避免影响正在枚举可用动作的读者。
+                    sheet.Failed = true;
+                    _availableAnimations = _availableAnimations.Except(sheet.Actions).ToHashSet();
+                    return null;
+                }
+                // 眼皮等附加层不得挤走当前身体图集，即使身体停在同一格很久。
+                if (_cache.Count == Capacity) Evict(_cache[0] == _playing ? 1 : 0);
+                _cache.Add(sheet);
+            }
+            else if (_cache[^1] != sheet)
+            {
+                _cache.Remove(sheet);
+                _cache.Add(sheet);
+            }
+            sheet.LastUsed = Environment.TickCount64;
+            return sheet.Cells;
         }
     }
 
-    private static BitmapSource[,] SliceBitmap(string filePath, int rows, int columns, int cellWidth, int cellHeight)
+    internal void TrimIdle(long now, bool immediate = false)
     {
-        // BitmapCacheOption.OnLoad 保证读入内存后立即释放文件句柄，方便后续热替换素材。
+        lock (_cache)
+        {
+            for (int i = _cache.Count - 1; i >= 0; i--)
+                if (_cache[i] != _playing && (immediate || now - _cache[i].LastUsed >= IdleMs))
+                    Evict(i);
+        }
+    }
+
+    private void Evict(int index)
+    {
+        _cache[index].Cells = null;
+        _cache.RemoveAt(index);
+    }
+
+    private static BitmapSource[] SliceBitmap(Stream file, Grid grid)
+    {
+        // OnLoad 后立即关闭流。重新载入时不复用 WPF 按 URI 缓存的旧像素。
         var fullBitmap = new BitmapImage();
         fullBitmap.BeginInit();
         fullBitmap.CacheOption = BitmapCacheOption.OnLoad;
-        fullBitmap.UriSource = new Uri(Path.GetFullPath(filePath), UriKind.Absolute);
+        fullBitmap.StreamSource = file;
         fullBitmap.EndInit();
         fullBitmap.Freeze();
 
+        var (columns, rows, cellWidth, cellHeight) = grid;
         long expectedW = (long)columns * cellWidth;
         long expectedH = (long)rows * cellHeight;
         if (fullBitmap.PixelWidth < expectedW || fullBitmap.PixelHeight < expectedH)
@@ -123,7 +212,7 @@ internal sealed class SpritesheetSlicer
                 $"精灵图实际尺寸 ({fullBitmap.PixelWidth}x{fullBitmap.PixelHeight}) 小于清单声明 ({expectedW}x{expectedH})。");
         }
 
-        var cells = new BitmapSource[rows, columns];
+        var cells = new BitmapSource[checked(rows * columns)];
         for (int r = 0; r < rows; r++)
         {
             for (int c = 0; c < columns; c++)
@@ -131,7 +220,7 @@ internal sealed class SpritesheetSlicer
                 var rect = new Int32Rect(c * cellWidth, r * cellHeight, cellWidth, cellHeight);
                 var cropped = new CroppedBitmap(fullBitmap, rect);
                 cropped.Freeze();
-                cells[r, c] = cropped;
+                cells[r * columns + c] = cropped;
             }
         }
 
@@ -143,23 +232,32 @@ internal sealed class SpritesheetSlicer
     {
         int r = Math.Clamp(coord.Row, 0, Rows - 1);
         int c = Math.Clamp(coord.Column, 0, Columns - 1);
-        return _mainCells[r, c];
+        return _mainCells[r * Columns + c];
     }
 
-    /// <summary>按帧引用（支持主图集与外挂动作条带）读取无损单帧位图。</summary>
-    public BitmapSource GetFrame(SpriteFrameRef frameRef)
+    /// <summary>按播放帧更新当前图集。单独读取主图坐标（设置头像、骨骼参考等）不切换播放状态。</summary>
+    public BitmapSource GetFrame(SpriteFrameRef frameRef) => ReadFrame(frameRef, playing: true) ?? GetFrame(_neutralCoord);
+
+    // 附加层损坏时不盖住身体。
+    internal BitmapSource? GetOverlayFrame(SpriteFrameRef frameRef) => ReadFrame(frameRef, playing: false);
+
+    private BitmapSource? ReadFrame(SpriteFrameRef frameRef, bool playing)
     {
         if (string.IsNullOrWhiteSpace(frameRef.Sheet))
-            return GetFrame(frameRef.Coord);
-
-        if (_externalSheets.TryGetValue(frameRef.Sheet.Trim(), out var cells))
         {
-            int r = Math.Clamp(frameRef.Row, 0, cells.GetLength(0) - 1);
-            int c = Math.Clamp(frameRef.Column, 0, cells.GetLength(1) - 1);
-            return cells[r, c];
+            if (playing)
+            {
+                lock (_cache) _playing = null;
+            }
+            return GetFrame(frameRef.Coord);
         }
 
-        return GetFrame(_neutralCoord);
+        _sheets.TryGetValue(frameRef.Sheet.Trim(), out var sheet);
+        if (GetCells(sheet, playing) is not { } cells || sheet == null) return null;
+        var grid = sheet.Grid;
+        int r = Math.Clamp(frameRef.Row, 0, grid.Rows - 1);
+        int c = Math.Clamp(frameRef.Column, 0, grid.Columns - 1);
+        return cells[r * grid.Columns + c];
     }
 
     /// <summary>
