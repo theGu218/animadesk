@@ -88,6 +88,7 @@ public partial class MainWindow : Window
         ? _slicer.GetFrame(new GridCoord(8, 0)) : null);
     private bool _isPointerDown;
     private bool _isDragging;
+    private bool _pendingWalkLeftTest; // 临时测试项（动作 001 左转收步验收专用）：菜单点了但正忙时等空闲再走，验收完删
     private bool _pointerDownOnHead;
     private WpfPoint _dragStartPhysical;
     private WpfPoint _grabOffsetDip;
@@ -336,6 +337,17 @@ public partial class MainWindow : Window
             _settings.WindowPerchEnabled,
             _settings.ActiveFlightPreference,
             _slicer.AvailableAnimations);
+
+        // 临时测试项（动作 001）：菜单点了但当时正忙，等这一帧回到空闲再触发左走；空闲也走不了就放弃。
+        if (_pendingWalkLeftTest)
+        {
+            if (_brain.WalkLeftForTest())
+            {
+                _pendingWalkLeftTest = false;
+                ResetIdleEffects();
+            }
+            else if (_brain.Phase == PetBehaviorPhase.Idle) _pendingWalkLeftTest = false;
+        }
 
         if (step.Phase == PetBehaviorPhase.Walk) UpdateSteps(step, deltaMs);
 
@@ -823,6 +835,7 @@ public partial class MainWindow : Window
                 SyncMenus();
             }
             if (_brain.WalkLeftForTest()) ResetIdleEffects();
+            else if (_brain.Phase != PetBehaviorPhase.Idle) _pendingWalkLeftTest = true; // 正忙就挂起，等空闲再走
         };
         actionRoot.Items.Add(walkLeftTest);
         actionRoot.Items.Add(new Separator());
