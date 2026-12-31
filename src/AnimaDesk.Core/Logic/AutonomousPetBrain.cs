@@ -557,7 +557,7 @@ public sealed class AutonomousPetBrain
         double dtMs = Math.Min(deltaMs, MaxStepMs);
         double dt = dtMs / 1000.0;
         _yawnCooldownMs = Math.Max(0, _yawnCooldownMs - dtMs);
-        _studyRhythm.Advance(_phase, HoldingPose, dtMs);
+        _studyRhythm.Advance(_phase, HoldingPose, dtMs, _random);
         _lastMode = mode;
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
@@ -684,6 +684,8 @@ public sealed class AutonomousPetBrain
     private const double RoutinePauseMs = 500;
     private const double AutoEmoteTimeoutMs = 3200;
     private static readonly DailyGesture[] StudyFinishes = [DailyGesture.BodyStretch, DailyGesture.CuffTidy];
+    private static readonly DailyGesture[] RelaxedGestures =
+        [DailyGesture.SlowBlink, DailyGesture.TailSway, DailyGesture.WeightShift, DailyGesture.WingFlick, DailyGesture.ShyGlance];
     private static readonly DailyGesture[] WalkFinishes = [DailyGesture.TailSway, DailyGesture.WingFlick, DailyGesture.HeadTilt];
 
     private bool CanYawn => _yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true;
@@ -791,7 +793,7 @@ public sealed class AutonomousPetBrain
             switch (action)
             {
                 case PetActionState.Idle: // 以待机原画为基础的分层小动作。
-                    StartDaily(PickDaily(DailyChoices, _random.NextDouble()));
+                    StartDaily(PickDaily(_studyRhythm.Unwinding ? RelaxedGestures : DailyChoices, _random.NextDouble()));
                     break;
                 case PetActionState.RunRight: // 走路只占一个名额，方向由目标决定。
                     if (!TryAutoWalk(surfaces)) continue;
@@ -855,7 +857,7 @@ public sealed class AutonomousPetBrain
                 (quiet ? 36 : 20) + (Personality.Mood == CompanionMood.Content ? 12 : 0)));
         if (NeedsSeat) return choices;
         if (CanPlayDaily && Has(PetActionState.Idle))
-            choices.Add((PetActionState.Idle, quiet ? 36 : 32));
+            choices.Add((PetActionState.Idle, _studyRhythm.Unwinding ? 72 : quiet ? 36 : 32));
         if (CanYawn)
             choices.Add((PetActionState.Yawn, Personality.Mood == CompanionMood.Sleepy ? 28 : 12));
         foreach (var gesture in Gestures)
