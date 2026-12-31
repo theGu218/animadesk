@@ -157,6 +157,52 @@ public static partial class Program
             }
         });
 
+        Run("作息：悬空、只能坐的窗沿或没有起身动作时不自动睡", () =>
+        {
+            var night = new DateTime(2027, 1, 1, 3, 0, 0);
+            var seat = new PerchSurface(17, SurfaceKind.WindowTop, 150, 850, 180);
+            var world = new WorldSnapshot([new ScreenRect(0, 0, 1200, 960)], [seat]);
+            foreach (var (mode, top, missingWake) in new[] { (ParkingMode.FreeHover, 430, false),
+                (ParkingMode.StandInPlace, 17, false), (ParkingMode.StandInPlace, 430, true) })
+            {
+                var clips = manifest.Animations.Keys.ToHashSet();
+                if (missingWake) clips.Remove(PetActionState.Wake);
+                var settings = new PetSettings { Parking = mode, Frequency = ActivityFrequency.VeryEnergetic };
+                var brain = new AutonomousPetBrain(404, top, 192, 208, new Random(491));
+                brain.BeginDrag(404, top);
+                brain.RestoreParking(settings, world, clips);
+                brain.UpdateClock(settings, night, 0);
+                for (int ms = 120_000; ms < 240_000; ms += 100)
+                {
+                    brain.UpdateClock(settings, night.AddMilliseconds(ms), ms);
+                    var step = brain.Step(100, world, CompanionMode.Quiet, true, false, clips);
+                    True(step.Phase != PetBehaviorPhase.Sleep, $"不宜睡下 {mode} {top}");
+                }
+            }
+        });
+
+        Run("作息：持续活动会提前犯困，休息能恢复精力", () =>
+        {
+            var random = new ScriptedRandom();
+            var evening = new DateTime(2026, 12, 31, 22, 0, 0);
+            bool ReadyAtOneOhFive(bool rest)
+            {
+                var rhythm = new DailyRhythm();
+                rhythm.UpdateClock(evening, 0, true, random);
+                double initial = rhythm.Drowsiness;
+                rhythm.Advance(PetBehaviorPhase.Walk, 10 * 60_000);
+                True(rhythm.Drowsiness > initial, "连续走动后更困");
+                if (rest)
+                {
+                    rhythm.Advance(PetBehaviorPhase.Idle, 30 * 60_000);
+                    Eq(initial, rhythm.Drowsiness, "休息后恢复");
+                }
+                rhythm.UpdateClock(evening.AddMinutes(185), 185 * 60_000, true, random);
+                return rhythm.Bedtime;
+            }
+            True(ReadyAtOneOhFive(false) && !ReadyAtOneOhFive(true), "同样的时间和随机数下，疲劳时会早些休息");
+        });
+
         Run("作息：触摸、手动点播、在读和暂停都优先于深夜入睡", () =>
         {
             var world = MakeSingleWorld(out var floor, out _);
