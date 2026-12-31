@@ -188,7 +188,9 @@ public partial class MainWindow : Window
             _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
             _slicer.AvailableAnimations.Contains(PetActionState.RunRight);
         _brain.RecordedTurnLeftEnabled = HasDragonRig && _slicer.HasTurnLeftClip;
-        _brain.RecordedTurnRightEnabled = HasDragonRig && _slicer.HasTurnRightClip;
+        // 右向镜像版 turn-right-v1 在出口换向段（玫瑰发饰/尾巴左右换边）有重影（用户 2027-01-01 验收不通过），
+        // 先停用：右向回正仍走 walk-v1 自带的 0..31 真实右转序列（0.7 秒）。等拿到真正的右转素材再接。
+        _brain.RecordedTurnRightEnabled = false;
         if (HasDragonRig && _motionFeel.FlightIncludesHover &&
             _slicer.AvailableAnimations.Contains(PetActionState.Land))
         {
