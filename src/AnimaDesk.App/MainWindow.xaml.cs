@@ -89,6 +89,7 @@ public partial class MainWindow : Window
     private bool _isPointerDown;
     private bool _isDragging;
     private bool _pendingWalkLeftTest; // 临时测试项（动作 001 左转收步验收专用）：菜单点了但正忙时等空闲再走，验收完删
+    private bool _pendingWalkRightTest; // 临时测试项（动作 001 右转收步验收专用）：同上，验收完删
     private bool _pointerDownOnHead;
     private WpfPoint _dragStartPhysical;
     private WpfPoint _grabOffsetDip;
@@ -187,6 +188,7 @@ public partial class MainWindow : Window
             _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
             _slicer.AvailableAnimations.Contains(PetActionState.RunRight);
         _brain.RecordedTurnLeftEnabled = HasDragonRig && _slicer.HasTurnLeftClip;
+        _brain.RecordedTurnRightEnabled = HasDragonRig && _slicer.HasTurnRightClip;
         if (HasDragonRig && _motionFeel.FlightIncludesHover &&
             _slicer.AvailableAnimations.Contains(PetActionState.Land))
         {
@@ -347,6 +349,15 @@ public partial class MainWindow : Window
                 ResetIdleEffects();
             }
             else if (_brain.Phase == PetBehaviorPhase.Idle) _pendingWalkLeftTest = false;
+        }
+        if (_pendingWalkRightTest)
+        {
+            if (_brain.WalkRightForTest())
+            {
+                _pendingWalkRightTest = false;
+                ResetIdleEffects();
+            }
+            else if (_brain.Phase == PetBehaviorPhase.Idle) _pendingWalkRightTest = false;
         }
 
         if (step.Phase == PetBehaviorPhase.Walk) UpdateSteps(step, deltaMs);
@@ -558,8 +569,9 @@ public partial class MainWindow : Window
             _lastRenderedFrame = null;
             if (_brain.RecordedWalkEnabled && _brain.RecordedWalkFrame is int index)
             {
-                // 左向停步回正优先走真实转身图集；缺失或加载失败时回落旧融合序列。
-                if (_brain.RecordedTurnLeftFrame is int turnCell && _slicer.TurnLeftFrames is { } turnFrames)
+                // 停步回正优先走真实转身图集（左 turn-left-v1；右为镜像 turn-right-v1）；缺失或加载失败时回落旧序列。
+                if (_brain.RecordedTurnFrame is int turnCell &&
+                    (direction < 0 ? _slicer.TurnLeftFrames : _slicer.TurnRightFrames) is { } turnFrames)
                 {
                     SpriteImage.Source = turnFrames[turnCell];
                     return;
@@ -572,6 +584,7 @@ public partial class MainWindow : Window
                 // 头部正常但像素损坏时，从这一帧起恢复原来的骨骼步态。
                 _brain.RecordedWalkEnabled = false;
                 _brain.RecordedTurnLeftEnabled = false;
+                _brain.RecordedTurnRightEnabled = false;
             }
             if (HasDragonRig && _brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
                 look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)
@@ -838,6 +851,20 @@ public partial class MainWindow : Window
             else if (_brain.Phase != PetBehaviorPhase.Idle) _pendingWalkLeftTest = true; // 正忙就挂起，等空闲再走
         };
         actionRoot.Items.Add(walkLeftTest);
+        // 临时测试项（动作 001 右转收步验收专用）：与向左走（测试）对称；验收完连同 WalkRightForTest 一起删。
+        var walkRightTest = new MenuItem { Header = "向右走（测试）" };
+        walkRightTest.Click += (_, _) =>
+        {
+            if (_brain is null || _isDragging) return;
+            if (_brain.Phase == PetBehaviorPhase.Sleep)
+            {
+                _brain.WakeUp();
+                SyncMenus();
+            }
+            if (_brain.WalkRightForTest()) ResetIdleEffects();
+            else if (_brain.Phase != PetBehaviorPhase.Idle) _pendingWalkRightTest = true;
+        };
+        actionRoot.Items.Add(walkRightTest);
         actionRoot.Items.Add(new Separator());
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("预演：新消息提醒动作", DailyGesture.Notice));
         else actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));

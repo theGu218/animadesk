@@ -31,7 +31,7 @@ internal sealed class SpritesheetSlicer
     private readonly GridCoord _neutralCoord;
     private readonly string _root;
     private readonly Dictionary<string, Sheet> _sheets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Sheet? _walk, _stretch, _turnLeft;
+    private readonly Sheet? _walk, _stretch, _turnLeft, _turnRight;
     // 从最久未用到最新。只在锁内移动引用，命中时不创建节点或重新切图。
     private readonly List<Sheet> _cache = new(Capacity);
     private Sheet? _playing;
@@ -49,9 +49,11 @@ internal sealed class SpritesheetSlicer
     internal bool HasWalkClip => _walk is { Failed: false };
     internal BitmapSource[]? WalkFrames => GetCells(_walk, playing: true);
     internal BitmapSource[]? StretchFrames => GetCells(_stretch, playing: true);
-    // 左向停步回正的真实转身图集。文件缺失时 Register 返回 null，走旧融合序列回退。
+    // 停步回正的真实转身图集：左 turn-left-v1、右为它的镜像 turn-right-v1。文件缺失时 Register 返回 null，走旧序列回退。
     internal bool HasTurnLeftClip => _turnLeft is { Failed: false };
     internal BitmapSource[]? TurnLeftFrames => GetCells(_turnLeft, playing: true);
+    internal bool HasTurnRightClip => _turnRight is { Failed: false };
+    internal BitmapSource[]? TurnRightFrames => GetCells(_turnRight, playing: true);
 
     public SpritesheetSlicer(string imagePath, CharacterManifest manifest)
     {
@@ -88,6 +90,7 @@ internal sealed class SpritesheetSlicer
             _walk = Register("animations/walk-v1.png", new(16, 8, 384, 416));
             _stretch = Register("animations/stretch-v1.png", new(10, 10, 384, 416));
             _turnLeft = Register("animations/turn-left-v1.png", new(16, 8, 384, 416));
+            _turnRight = Register("animations/turn-right-v1.png", new(16, 8, 384, 416));
         }
     }
 

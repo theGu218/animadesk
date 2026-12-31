@@ -2785,7 +2785,7 @@ public static partial class Program
             int elapsed = 0, startMs = -1;
             while (elapsed < 9000 && b.Phase == PetBehaviorPhase.Walk)
             {
-                if (b.RecordedTurnLeftFrame is int cell)
+                if (b.RecordedTurnFrame is int cell)
                 {
                     if (startMs < 0) startMs = elapsed;
                     if (cells.Count == 0 || cells[^1] != cell) cells.Add(cell);
@@ -2801,7 +2801,43 @@ public static partial class Program
             True(Math.Abs(elapsed - startMs - 2560) <= 10,
                 $"转身段总时长应按匀速 20ms 共 2560ms（实测 {elapsed - startMs}ms）");
             Eq(PetBehaviorPhase.Idle, b.Phase, "结束后回到待机");
-            True(b.RecordedTurnLeftFrame == null, "结束后不残留转身帧");
+            True(b.RecordedTurnFrame == null, "结束后不残留转身帧");
+        });
+
+        Run("右向收步启用镜像转身图集时走完 128 格节奏表，匀速 20ms 共 2.56 秒回到待机", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = new AutonomousPetBrain(800, 500, 230.0 * 384 / 416, 230,
+                new ScriptedRandom(0, 0, 0, 0, (185 - 160) / 400.0, .75))
+                { RecordedWalkEnabled = true, RecordedTurnRightEnabled = true };
+            LandOn(b, floor, world, true, 960);
+            b.Personality.Update(new PetSettings(), 12, 1000);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void Tick(int ms) => b.Step(ms, world, CompanionMode.Lively, true, false, set);
+            for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick(16);
+            Eq(0, b.RecordedWalkFrame ?? -1, "右向从正面起步");
+            var cells = new List<int>();
+            int elapsed = 0, startMs = -1;
+            while (elapsed < 9000 && b.Phase == PetBehaviorPhase.Walk)
+            {
+                if (b.RecordedTurnFrame is int cell)
+                {
+                    if (startMs < 0) startMs = elapsed;
+                    if (cells.Count == 0 || cells[^1] != cell) cells.Add(cell);
+                }
+                Tick(5);
+                elapsed += 5;
+            }
+            True(startMs >= 0, "右向收步应进入真实转身段");
+            Eq(128, cells.Count, "镜像转身图集 128 格全部走到");
+            Eq(0, cells[0], "从停步姿势开始");
+            Eq(127, cells[^1], "走到出场桥接末格");
+            True(cells.Select((c, i) => c == i).All(ok => ok), "逐格递增不跳格");
+            True(Math.Abs(elapsed - startMs - 2560) <= 10,
+                $"右向转身段总时长应按匀速 20ms 共 2560ms（实测 {elapsed - startMs}ms）");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "结束后回到待机");
+            True(b.RecordedTurnFrame == null, "结束后不残留转身帧");
         });
 
         Run("测试入口「向左走」：空闲时原地向左起步，行进中不重复触发", () =>
@@ -2831,6 +2867,19 @@ public static partial class Program
             n.Step(16, world, CompanionMode.Lively, true, false, set);
             Eq(PetBehaviorPhase.Walk, n.Phase, "进入散步");
             True(n.WalkRemaining > 40, "目标在左侧");
+
+            // 右向测试入口：与左向对称，空闲时向右走。
+            var r = new AutonomousPetBrain(100, 100, 230 * .9, 230, new ScriptedRandom())
+                { RecordedWalkEnabled = true, RecordedTurnRightEnabled = true };
+            LandOn(r, floor, world, true, 900);
+            double rBefore = r.Body.CenterX;
+            True(r.WalkRightForTest(), "空闲时应能触发测试右走");
+            True(!r.WalkRightForTest(), "行进中不重复触发");
+            r.Step(16, world, CompanionMode.Lively, true, false, set);
+            Eq(PetBehaviorPhase.Walk, r.Phase, "进入散步");
+            Eq(0, r.RecordedWalkFrame ?? -1, "右向从正面起步");
+            True(r.WalkRemaining > 100, "目标在右侧且有一段距离");
+            True(r.Body.CenterX >= rBefore - .01, "起步方向向右");
         });
 
         // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。

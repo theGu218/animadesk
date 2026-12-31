@@ -67,9 +67,10 @@ public sealed class AutonomousPetBrain
     internal const double TurnBackDistance = 5;  // 余下这段距离时收拢双脚，开始回正。
     internal double WalkRemaining => _phase == PetBehaviorPhase.Walk ? Math.Abs(_walkTargetX - CenterX) : 0;
     internal bool RecordedWalkEnabled { get; set; }
-    // 左向停步回正专用真实转身图集（turn-left-v1.png）。App 在图集可用时开启；
-    // 未开启时左向回正沿用 RecordedWalkFrame 的旧融合序列，时长与行为均不变。
+    // 停步回正专用真实转身图集：左向 turn-left-v1.png、右向为它的镜像 turn-right-v1.png。
+    // App 在图集可用时各自开启；未开启时该方向回正沿用 RecordedWalkFrame 的旧序列，时长与行为不变。
     internal bool RecordedTurnLeftEnabled { get; set; }
+    internal bool RecordedTurnRightEnabled { get; set; }
     // 每个方向 32 格转身、32 格步态。每半圈迈一步，走完整数步再回正。
     private const double WalkTurnMs = 600;
     // 回正按原图格号倒序计时。两端缓入缓出，分区换向时减速，避免整段缓动反而加速中段。
@@ -83,12 +84,12 @@ public sealed class AutonomousPetBrain
         _ => 17
     };
     private static readonly int WalkReturnMs = Enumerable.Range(0, 32).Sum(WalkReturnFrameMs);
-    // 新左向回正：turn-left-v1.png 共 128 格（0=停步姿势，与旧 walk 第 95 格逐像素相同；
-    // 1=入场桥接；2..125=真实转身 124 帧；126/127=出场桥接回原画）。匀速 20ms/格、不抽帧，
-    // 128 格 ≈ 2.56 秒（与预览 20ms 档一致；按用户要求改成纯匀速 20ms 看效果）。
-    private const int TurnLeftReturnCells = 128;
-    private const int TurnLeftReturnFrameMs = 20;
-    private static readonly int TurnLeftReturnMs = TurnLeftReturnCells * TurnLeftReturnFrameMs;
+    // 双向真实转身图集各 128 格（左 turn-left-v1：0=停步姿势，与旧 walk 第 95 格逐像素相同；
+    // 1=入场桥接；2..125=真实转身 124 帧；126/127=出场桥接回原画。右 turn-right-v1 为它整体镜像
+    // 并重做出口桥接，第 0 格 == walk 第 31 格）。匀速 20ms/格、不抽帧，128 格 = 2.56 秒。
+    private const int TurnReturnCells = 128;
+    private const int TurnReturnFrameMs = 20;
+    private static readonly int TurnReturnMs = TurnReturnCells * TurnReturnFrameMs;
     private double _stepLength, _walkDistance;
     private double? _returnMs;
     internal int? RecordedWalkFrame
@@ -116,15 +117,16 @@ public sealed class AutonomousPetBrain
             return start + 32 + phase;
         }
     }
-    // 左向回正进行中的新图集帧号（0..127）。匀速 20ms/格正向播放；
-    // 旧融合序列仍由 RecordedWalkFrame 提供，作为 turn-left 图集缺失或加载失败时的回退。
-    internal int? RecordedTurnLeftFrame
+    // 回正进行中的真实转身图集帧号（0..127）：左向取 turn-left-v1，右向取 turn-right-v1。
+    // 匀速 20ms/格正向播放；旧序列仍由 RecordedWalkFrame 提供，作为图集缺失或加载失败时的回退。
+    internal int? RecordedTurnFrame
     {
         get
         {
-            if (!RecordedTurnLeftEnabled || _phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
-            if (_returnMs is not double back || _walkDir >= 0) return null;
-            return Math.Min(TurnLeftReturnCells - 1, (int)(back / TurnLeftReturnFrameMs));
+            if (_phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
+            if (_returnMs is not double back) return null;
+            if (!(_walkDir < 0 ? RecordedTurnLeftEnabled : RecordedTurnRightEnabled)) return null;
+            return Math.Min(TurnReturnCells - 1, (int)(back / TurnReturnFrameMs));
         }
     }
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
@@ -996,7 +998,8 @@ public sealed class AutonomousPetBrain
         {
             _vx = _vy = 0;
             _returnMs = back + dt * 1000.0;
-            if (_returnMs >= (_walkDir < 0 && RecordedTurnLeftEnabled ? TurnLeftReturnMs : WalkReturnMs)) EnterIdle();
+            bool realTurn = _walkDir < 0 ? RecordedTurnLeftEnabled : RecordedTurnRightEnabled;
+            if (_returnMs >= (realTurn ? TurnReturnMs : WalkReturnMs)) EnterIdle();
             return;
         }
         double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离
@@ -1560,6 +1563,21 @@ public sealed class AutonomousPetBrain
         else if (_perchedId is not long)
             return false;
         if (CenterX - target < 40) return false;
+        StartWalk(target);
+        return true;
+    }
+
+    // 临时测试入口（动作 001 右转收步验收专用，验收完连同右键菜单「向右走（测试）」一起删）。
+    // 与 WalkLeftForTest 对称：平台或附近活动范围内空闲时，立即向右走约五步。
+    internal bool WalkRightForTest()
+    {
+        if (_phase != PetBehaviorPhase.Idle) return false;
+        double target = CenterX + Math.Max(160, 5 * 64 * _height / 416);
+        if (Nearby is { } local)
+            target = Math.Min(target, local.Bounds.Right + _width / 2 - 1);
+        else if (_perchedId is not long)
+            return false;
+        if (target - CenterX < 40) return false;
         StartWalk(target);
         return true;
     }
