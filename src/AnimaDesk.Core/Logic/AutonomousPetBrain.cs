@@ -35,7 +35,7 @@ public sealed class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
-    // 思考、背手检查仍用旧主图集表情；挥手、歪头、开心跳、垂翅委屈已改为 60fps 网格小动作（DailyGesture）。
+    // 思考、转身张望（原「背手检查」）是 24fps 视频图集动作；挥手、歪头、开心跳、垂翅委屈已改为 60fps 网格小动作（DailyGesture）。
     private static readonly PetActionState[] Gestures =
         { PetActionState.Think, PetActionState.Review };
 

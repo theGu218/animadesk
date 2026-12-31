@@ -784,7 +784,7 @@ public partial class MainWindow : Window
             actionRoot.Items.Add(MakeDailyItem("歪头看你", DailyGesture.HeadTilt));
         }
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
-        actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
+        actionRoot.Items.Add(MakeActionItem("转身张望", PetActionState.Review)); // 视频版（原「背手检查」，实为侧身张望）
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("垂翅委屈", DailyGesture.Droop));
         else actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
         void AddOptionalAction(string label, PetActionState state)
