@@ -861,6 +861,8 @@ public partial class MainWindow : Window
         if (_brain is null || _isDragging)
             return;
 
+        // 隐藏后桌面快照停止刷新，托盘叫醒从实际点击时刻计时。
+        _brain.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
         ResetIdleEffects();
         if (_brain.Phase == PetBehaviorPhase.Sleep)
         {
@@ -1200,6 +1202,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            _brain?.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
             Show();
             Topmost = true;
         }

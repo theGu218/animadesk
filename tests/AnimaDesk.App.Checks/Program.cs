@@ -1076,6 +1076,31 @@ internal static partial class Program
             TickSeat();
             Check(player.CurrentState == PetActionState.Coding, "休息时仍可点播编程");
             Console.WriteLine("低净空窗沿阅读、空手坐姿休息、点播编程通过");
+            // 隐藏时 OnTick 暂停。模拟睡了半小时，再用托盘叫醒，保护时间要从点击算起。
+            var clock = typeof(AutonomousPetBrain).GetMethod("UpdateClock", nonPublic)!;
+            var night = new DateTime(2027, 1, 1, 3, 0, 0);
+            long now = Environment.TickCount64;
+            clock.Invoke(brain, [cfg, night, now - 1_920_000]);
+            brain.BeginDrag(500, 350);
+            brain.EndDrag(edgeWorld, false);
+            void RunNight()
+            {
+                for (int i = 0; i < 900; i++)
+                {
+                    player.Advance(50);
+                    var step = brain.Step(50, edgeWorld, CompanionMode.Quiet, false, false, available);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                }
+            }
+            clock.Invoke(brain, [cfg, night.AddMinutes(2), now - 1_800_000]);
+            RunNight();
+            Check(!pet.IsVisible && player.CurrentState == PetActionState.Sleep, "隔离窗口进入夜间睡眠");
+            Invoke("SyncMenus");
+            trayMenu.Items.OfType<Forms.ToolStripMenuItem>().Single(i => i.Text == "叫醒她").PerformClick();
+            clock.Invoke(brain, [cfg, night.AddMinutes(32), now + 1000]);
+            RunNight();
+            Check(brain.Phase != PetBehaviorPhase.Sleep, "隐藏很久后从托盘叫醒仍应继续陪伴");
+            Console.WriteLine("夜间自动入睡和隐藏后托盘叫醒通过");
             // 关闭主窗会结束整个 WPF 应用，重新打开常驻点的检查放在最后。
             var reopened = new MainWindow(model, Path.Combine(folder, model.Spritesheet), savedAway, store)
                 { Opacity = 0, ShowActivated = false };
