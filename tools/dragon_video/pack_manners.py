@@ -2,9 +2,11 @@
 
 前置：in/<tag>/raw 下已有 decode.py 导出的 240 张 1280x720 PNG；
 且已用 pack_gestures.extract 生成 in/<tag>/rgba 下 384x416 透明帧（extract 内部 crop 292..988、缩到 384x396、下移 27）。
-两段视频的人物身高、鞋底与眼位贴近原画（347 vs 346px、y=400），但轮廓偏瘦约一成，
-用 prepare() 做一次横向非均匀撑开；首尾各 5 帧用 bridge 把原画站姿与视频站姿融接
-（羽化期间源帧固定为站姿帧，动作从融接完成后才开始）。
+两段视频的人物身高、鞋底与原画一致（346/347px、y=400），但 Gemini 重画时把身形画瘦、
+裙子画短（各高度宽度比原画窄 4%~22%，裙摆底缘高 14px、露腿 43 vs 28px）。
+prepare() 按原画轮廓做固定的分段形变：横向按高度曲线撑开（头 16%、肩 14%、腰 2~4%、
+裙 3~10%、下摆/腿 10%），纵向把裙摆底缘从 y=358 拉回 372、露腿段等比例压回 28px；
+首尾各 5 帧用 bridge 把原画站姿与视频站姿融接（羽化期间源帧固定为站姿帧）。
 """
 from pathlib import Path
 
@@ -28,18 +30,36 @@ def pose(directory, n):
         return im.convert('RGBA').copy()
 
 
-def prepare(image):
-    """按原画体型把视频人物撑回原大小。
+# 各高度（原画坐标 y）要横向撑开的倍率：由原画站姿与视频静帧（f20）逐行宽度比拟合。
+_SPREAD_Y = np.array([0, 100, 140, 170, 195, 215, 240, 270, 305, 330, 360, 380, 416], dtype=np.float32)
+_SPREAD_S = np.array([1.16, 1.16, 1.13, 1.14, 1.04, 1.04, 1.02, 1.03, 1.03, 1.08, 1.10, 1.10, 1.10], dtype=np.float32)
 
-    两段视频里的人物身高与鞋底都和原画一致（347 vs 346px、y=400），但整体偏瘦：
-    头宽 172 vs 原画 191、裙宽 251 vs 265、轮廓面积小 11%。这里只做横向非均匀撑开
-    （头部/肩发区域 +20%，下摆 +11%，腰身基本不动），以 x=191 为中心，纵向不变。
+
+def prepare(image, hem_dst=372.0, y_hip=250.0, hem_src=358.0, cx=192.0):
+    """按原画体型把视频人物做固定的分段形变（同一段视频每一帧用同一套几何）。
+
+    横向：x 以 cx 为中心按 _SPREAD_S(y) 撑开（头 16%→肩 14%→腰 2~4%→裙 3~10%→下摆 10%），
+          1D 五点平滑避免接缝折角。
+    纵向：y <= y_hip 不动；y_hip..hem_dst 把源 250..358 的裙身拉长到 250..372（裙摆底缘
+          落回原画的 372，恢复“钟形”下摆）；hem_dst..400 把源 358..400 的露腿段压回 28px，
+          鞋底仍钉在 y=400。头/脚不动，眼线保持在 142 附近（比原画低约 4px，未处理）。
+    实测站姿：bbox 268x346（原画 268x347）、面积 63048（原画 63585）、裙摆底缘 372、
+    露腿 28px、二阶矩比 σy/σx 1.434（原画 1.434）、下摆宽 209（原画 202），
+    不再是“头肩腰都窄、裙子短一截”的竖长条。
     """
     src = pixels(image)
-    head = smooth((185 - Y) / 70)       # y<=115 满，y>=185 零
-    skirt = smooth((Y - 250) / 60)      # y>=310 满
-    spread = 1 + .20 * head + .11 * skirt
-    return rgba(sample(src, 191 + (X - 191) / spread, Y))
+    spread = 1 + (np.interp(np.arange(416, dtype=np.float32), _SPREAD_Y, _SPREAD_S) - 1)
+    kernel = np.array([1, 2, 3, 2, 1], dtype=np.float64); kernel /= kernel.sum()
+    spread = np.convolve(np.pad(spread, (2, 2), mode='edge'), kernel, mode='valid').astype(np.float32)
+    spread = np.broadcast_to(spread[:, None], (416, 384))
+
+    y = np.arange(416, dtype=np.float64)
+    y_map = np.where(y <= y_hip, y,
+            np.where(y <= hem_dst, y_hip + (y - y_hip) * (hem_src - y_hip) / (hem_dst - y_hip),
+                     hem_src + (y - hem_dst) * (400 - hem_src) / (400 - hem_dst)))
+    y_src = np.broadcast_to(y_map[:, None], (416, 384)).astype(np.float32)
+    x_src = (cx + (X - cx) / spread).astype(np.float32)
+    return rgba(sample(src, x_src, y_src))
 
 
 def build(directory, idle, marks, timing, count, name, columns=8, feather=5):
