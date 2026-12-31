@@ -410,26 +410,23 @@ public static partial class Program
                 "除手动专属（垂翅委屈、新消息提醒）和手势池专属（托腮思考、左右张望）外的动作均可被选中");
         });
 
-        Run("绑定网格后自主选中托腮思考/转身张望时以原画网格小动作播放，不切视频图集", () =>
+        Run("绑定网格后自主选中：托腮思考走图生视频图册，左右张望走原画网格小动作", () =>
         {
             var b = NewBrain(new Random(711));
             LandOn(b, floor, world, true, 800);
             b.DailyGesturesEnabled = true;
             b.SetFrequency(ActivityFrequency.VeryEnergetic);
             var gestureSet = AnimSet(PetActionState.Idle, PetActionState.Think, PetActionState.Review);
-            var seen = new HashSet<DailyGesture>();
-            bool requestedSheet = false;
-            for (int i = 0; i < 60000 && seen.Count < 2; i++)
+            bool thinkSheet = false, reviewGrid = false;
+            for (int i = 0; i < 60000 && !(thinkSheet && reviewGrid); i++)
             {
                 var step = b.Step(50, world, CompanionMode.Quiet, true, false, gestureSet);
-                if (step.RequestedAnimation is PetActionState.Think or PetActionState.Review)
-                    requestedSheet = true;
-                if (b.DailyPose is { Kind: DailyGesture.Think or DailyGesture.Review } pose)
-                    seen.Add(pose.Kind);
+                if (step.RequestedAnimation == PetActionState.Think) thinkSheet = true;
+                True(step.RequestedAnimation != PetActionState.Review, "左右张望不应再请求旧 Review 图册");
+                if (b.DailyPose is { Kind: DailyGesture.Review }) reviewGrid = true;
             }
-            True(!requestedSheet, "不再请求视频图集动作");
-            True(seen.Contains(DailyGesture.Think) && seen.Contains(DailyGesture.Review),
-                "托腮思考与左右张望都能被自主选中并以网格播放");
+            True(thinkSheet, "托腮思考应以 Think 图册（原画首帧图生视频版）播放");
+            True(reviewGrid, "左右张望应以原画网格小动作播放");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
