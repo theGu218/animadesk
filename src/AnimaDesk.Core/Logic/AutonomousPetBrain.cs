@@ -67,6 +67,9 @@ public sealed class AutonomousPetBrain
     internal const double TurnBackDistance = 5;  // 余下这段距离时收拢双脚，开始回正。
     internal double WalkRemaining => _phase == PetBehaviorPhase.Walk ? Math.Abs(_walkTargetX - CenterX) : 0;
     internal bool RecordedWalkEnabled { get; set; }
+    // 左向停步回正专用真实转身图集（turn-left-v1.png）。App 在图集可用时开启；
+    // 未开启时左向回正沿用 RecordedWalkFrame 的旧融合序列，时长与行为均不变。
+    internal bool RecordedTurnLeftEnabled { get; set; }
     // 每个方向 32 格转身、32 格步态。每半圈迈一步，走完整数步再回正。
     private const double WalkTurnMs = 600;
     // 回正按原图格号倒序计时。两端缓入缓出，分区换向时减速，避免整段缓动反而加速中段。
@@ -80,6 +83,19 @@ public sealed class AutonomousPetBrain
         _ => 17
     };
     private static readonly int WalkReturnMs = Enumerable.Range(0, 32).Sum(WalkReturnFrameMs);
+    // 新左向回正：turn-left-v1.png 共 128 格（0=停步姿势，与旧 walk 第 95 格逐像素相同；
+    // 1=入场桥接；2..125=真实转身 124 帧；126/127=出场桥接回原画）。按格定时、不抽帧：
+    // 主线（停步→转身→站定）20ms/格匀速（同预览 20ms 档）；视频结尾自带的 21 格静止段
+    // （相邻帧差 < 2）用 12ms/格快速滑过，不在原地空等；停步姿势先稳一拍、出口桥接放慢。
+    private static int TurnLeftReturnFrameMs(int cell) => cell switch
+    {
+        0 => 40,
+        <= 103 => 20,
+        <= 125 => 12,
+        _ => 33
+    };
+    private const int TurnLeftReturnCells = 128;
+    private static readonly int TurnLeftReturnMs = Enumerable.Range(0, TurnLeftReturnCells).Sum(TurnLeftReturnFrameMs);
     private double _stepLength, _walkDistance;
     private double? _returnMs;
     internal int? RecordedWalkFrame
@@ -105,6 +121,23 @@ public sealed class AutonomousPetBrain
             // 仅替换终点这一格，途中换脚、困倦歇脚仍保留第 16 格。
             if (phase == 16 && WalkRemaining < _stepLength / 16) phase = 0;
             return start + 32 + phase;
+        }
+    }
+    // 左向回正进行中的新图集帧号（0..127）。按 TurnLeftReturnFrameMs 逐格累计定时；
+    // 旧融合序列仍由 RecordedWalkFrame 提供，作为 turn-left 图集缺失或加载失败时的回退。
+    internal int? RecordedTurnLeftFrame
+    {
+        get
+        {
+            if (!RecordedTurnLeftEnabled || _phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
+            if (_returnMs is not double back || _walkDir >= 0) return null;
+            double acc = 0;
+            for (int cell = 0; cell < TurnLeftReturnCells; cell++)
+            {
+                acc += TurnLeftReturnFrameMs(cell);
+                if (back < acc) return cell;
+            }
+            return TurnLeftReturnCells - 1;
         }
     }
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
@@ -975,8 +1008,8 @@ public sealed class AutonomousPetBrain
         if (_returnMs is double back)
         {
             _vx = _vy = 0;
-            _returnMs = back + dt * 1000;
-            if (_returnMs >= WalkReturnMs) EnterIdle();
+            _returnMs = back + dt * 1000.0;
+            if (_returnMs >= (_walkDir < 0 && RecordedTurnLeftEnabled ? TurnLeftReturnMs : WalkReturnMs)) EnterIdle();
             return;
         }
         double remaining = (_walkTargetX - CenterX) * _walkDir; // 沿行进方向距目标的剩余距离

@@ -378,6 +378,9 @@ internal static partial class Program
                 var recorded = typeof(AutonomousPetBrain).GetProperty("RecordedWalkEnabled", flags)!;
                 Check(recorded.GetValue(saved) is true, "日用窗口必须启用双向行走图集");
                 recorded.SetValue(brain, true);
+                // 与日用窗口一致：左向收步回正启用真实转身图集（turn-left-v1.png）。
+                typeof(AutonomousPetBrain).GetProperty("RecordedTurnLeftEnabled", flags)!.SetValue(brain, true);
+                var turnLeftFrame = typeof(AutonomousPetBrain).GetProperty("RecordedTurnLeftFrame", flags)!;
                 brainField.SetValue(pet, brain);
                 brain.ForceFlyTo(floor, 960);
                 for (int i = 0; i < 500 && brain.Phase != PetBehaviorPhase.Idle; i++)
@@ -394,6 +397,7 @@ internal static partial class Program
                 startWalk.Invoke(brain, [960.0 + 185 * direction]);
                 bool turned = false, moved = false, returned = false;
                 var used = new System.Collections.Generic.HashSet<int>();
+                var turnLeftSeen = new System.Collections.Generic.HashSet<int>();
                 for (int ms = 5; ms <= 7000; ms += 5)
                 {
                     var step = brain.Step(5, world, CompanionMode.Lively, true, false, available);
@@ -403,20 +407,34 @@ internal static partial class Program
                         render.Invoke(pet, [player.CurrentFrameRef]);
                         Check(sprite.Source is CroppedBitmap, "新步态应直接播放透明帧");
                         var rect = ((CroppedBitmap)sprite.Source).SourceRect;
-                        int frame = rect.Y / 416 * 16 + rect.X / 384 - (direction < 0 ? 64 : 0);
-                        Check(frame is >= 0 and < 64, "必须使用对应方向的图格");
-                        if (frame >= 32)
+                        int cell = rect.Y / 416 * 16 + rect.X / 384;
+                        if (direction < 0 && turnLeftFrame.GetValue(brain) is int turnCell)
                         {
-                            moved = true;
-                            used.Add(frame);
+                            // 左向收步回正走真实转身图集（turn-left-v1.png，0..127 格）。
+                            Check(cell == turnCell, "左向回正应播放真实转身图集对应格");
+                            turnLeftSeen.Add(cell);
+                            returned |= moved;
+                            double expectedX = 960 + 185 * direction;
+                            Check(Math.Abs(expectedX - step.Left - brain.Body.Width / 2) < .01,
+                                "真实转身收步时窗口位置稳定");
                         }
                         else
                         {
-                            turned |= !moved;
-                            returned |= moved;
-                            double expectedX = 960 + (moved ? 185 * direction : 0);
-                            Check(Math.Abs(expectedX - step.Left - brain.Body.Width / 2) < .01,
-                                "原地转身和收步时窗口位置稳定");
+                            int frame = cell - (direction < 0 ? 64 : 0);
+                            Check(frame is >= 0 and < 64, "必须使用对应方向的图格");
+                            if (frame >= 32)
+                            {
+                                moved = true;
+                                used.Add(frame);
+                            }
+                            else
+                            {
+                                turned |= !moved;
+                                returned |= moved;
+                                double expectedX = 960 + (moved ? 185 * direction : 0);
+                                Check(Math.Abs(expectedX - step.Left - brain.Body.Width / 2) < .01,
+                                    "原地转身和收步时窗口位置稳定");
+                            }
                         }
                     }
                     else if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
@@ -434,6 +452,9 @@ internal static partial class Program
                     }
                     if (step.Phase == PetBehaviorPhase.Idle) break;
                 }
+                if (direction < 0)
+                    Check(turnLeftSeen.Count == 128 && turnLeftSeen.Contains(0) && turnLeftSeen.Contains(127),
+                        $"左向收步应走完真实转身全部 128 格（实测 {turnLeftSeen.Count} 格）");
                 Check(turned && moved && returned && used.Count == 32 &&
                     brain.Phase == PetBehaviorPhase.Idle && player.CurrentState == PetActionState.Idle &&
                     clips[c].Count > 20, "散步应在原画站姿自然结束");

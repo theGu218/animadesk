@@ -185,6 +185,7 @@ public partial class MainWindow : Window
         _brain.RecordedWalkEnabled = HasDragonRig && _slicer.HasWalkClip &&
             _slicer.AvailableAnimations.Contains(PetActionState.RunLeft) &&
             _slicer.AvailableAnimations.Contains(PetActionState.RunRight);
+        _brain.RecordedTurnLeftEnabled = HasDragonRig && _slicer.HasTurnLeftClip;
         if (HasDragonRig && _motionFeel.FlightIncludesHover &&
             _slicer.AvailableAnimations.Contains(PetActionState.Land))
         {
@@ -545,6 +546,12 @@ public partial class MainWindow : Window
             _lastRenderedFrame = null;
             if (_brain.RecordedWalkEnabled && _brain.RecordedWalkFrame is int index)
             {
+                // 左向停步回正优先走真实转身图集；缺失或加载失败时回落旧融合序列。
+                if (_brain.RecordedTurnLeftFrame is int turnCell && _slicer.TurnLeftFrames is { } turnFrames)
+                {
+                    SpriteImage.Source = turnFrames[turnCell];
+                    return;
+                }
                 if (_slicer.WalkFrames is { } walk)
                 {
                     SpriteImage.Source = walk[index];
@@ -552,6 +559,7 @@ public partial class MainWindow : Window
                 }
                 // 头部正常但像素损坏时，从这一帧起恢复原来的骨骼步态。
                 _brain.RecordedWalkEnabled = false;
+                _brain.RecordedTurnLeftEnabled = false;
             }
             if (HasDragonRig && _brain.TurnProgress is double turn && _manifest.LookDirections.FirstOrDefault(
                 look => look.AngleDeg == (direction > 0 ? 90 : 270)) is { } gaze)

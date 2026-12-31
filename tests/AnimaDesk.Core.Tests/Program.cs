@@ -2770,6 +2770,40 @@ public static partial class Program
             }
         });
 
+        Run("左向收步启用真实转身图集时走完 128 格节奏表，2.43 秒回到待机", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = new AutonomousPetBrain(100, 100, 230 * .9, 230, new ScriptedRandom())
+                { RecordedWalkEnabled = true, RecordedTurnLeftEnabled = true };
+            LandOn(b, floor, world, true, 900);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void Tick(int ms) => b.Step(ms, world, CompanionMode.Lively, true, false, set);
+            for (int i = 0; i < 400 && b.Phase != PetBehaviorPhase.Walk; i++) Tick(16);
+            Eq(64, b.RecordedWalkFrame ?? -1, "左向从正面起步");
+            var cells = new List<int>();
+            int elapsed = 0, startMs = -1;
+            while (elapsed < 9000 && b.Phase == PetBehaviorPhase.Walk)
+            {
+                if (b.RecordedTurnLeftFrame is int cell)
+                {
+                    if (startMs < 0) startMs = elapsed;
+                    if (cells.Count == 0 || cells[^1] != cell) cells.Add(cell);
+                }
+                Tick(5);
+                elapsed += 5;
+            }
+            True(startMs >= 0, "左向收步应进入真实转身段");
+            Eq(128, cells.Count, "转身图集 128 格全部走到");
+            Eq(0, cells[0], "从停步姿势开始");
+            Eq(127, cells[^1], "走到出场桥接末格");
+            True(cells.Select((c, i) => c == i).All(ok => ok), "逐格递增不跳格");
+            True(Math.Abs(elapsed - startMs - 2430) <= 10,
+                $"转身段总时长应按节奏表 2430ms（实测 {elapsed - startMs}ms）");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "结束后回到待机");
+            True(b.RecordedTurnLeftFrame == null, "结束后不残留转身帧");
+        });
+
         // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。
         static (List<int> Steps, List<int> Return) RecordWalkEnd(int direction, int distance, int dt, CompanionMood mood)
         {
