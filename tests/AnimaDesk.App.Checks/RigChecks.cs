@@ -59,7 +59,7 @@ internal static partial class Program
             ("TailSway", 2.4, .62), ("WingFlick", 1.45, .33),
             ("WeightShift", 2.95, 1), ("CuffTidy", 3.25, 1.3),
             ("BodyStretch", 3.65, 1.6), ("EyeRub", 3.25, 1.4), ("HappyHop", 1.25, .30),
-            ("Greet", 2.25, .8), ("Droop", 2.95, 1) })
+            ("Greet", 2.25, .8), ("Droop", 2.95, 1), ("Notice", 2.05, 1) })
         {
             var render = Gesture(poses, front, half, closed, name);
             foreach (var frame in new[] { render(0).Clone(), render(end).Clone(), render(peak, 0).Clone() })

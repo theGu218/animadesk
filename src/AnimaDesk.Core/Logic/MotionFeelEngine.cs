@@ -120,9 +120,12 @@ public sealed class MotionFeelEngine
         {
             case PetBehaviorPhase.Idle:
             {
-                double b = Math.Sin(Tau * t / 3600.0); // 极柔和 3.6 秒呼吸
-                targetSy = 1.0 + 0.015 * b;
-                targetSx = 1.0 - 0.010 * b;
+                double b = Math.Sin(Tau * t / 3600.0);   // 3.6 秒呼吸
+                double sway = Math.Sin(Tau * t / 5400.0); // 5.4 秒极轻左右摇晃
+                targetSy = 1.0 + 0.020 * b;
+                targetSx = 1.0 - 0.013 * b;
+                targetRot = 0.9 * sway;                 // ±0.9°，以脚底为轴，静止时不再像一张定格图
+                targetOx = 1.4 * Math.Sin(Tau * t / 7200.0); // 7.2 秒极慢横向漂移
                 break;
             }
             case PetBehaviorPhase.Sleep:

@@ -122,13 +122,14 @@ public partial class MainWindow : Window
             if (state != PetActionState.Blink)
                 _brain?.NotifyOneShotCompleted();
         };
+        // 每格 45ms（vsync 下约每 3 帧迈一格）：8 格扫视约 0.4 秒，像一次快速滑移而不是一格一格跳。
         _gazeTracker = new GazeTracker(
             _manifest.LookDirections,
             _manifest.NeutralFrame.ToCoord(),
             deadzoneRadius: 36.0,
             maxLookDistance: 540.0,
             hysteresisDeg: 8.0,
-            minHoldMs: 130.0,
+            minHoldMs: 45.0,
             maxStepPerUpdate: 1,
             topDeadConeHalfDeg: 22.0);
 
@@ -802,7 +803,8 @@ public partial class MainWindow : Window
         _menuFly.Click += (_, _) => FlyElsewhere();
         actionRoot.Items.Add(_menuFly);
         actionRoot.Items.Add(new Separator());
-        actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));
+        if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("预演：新消息提醒动作", DailyGesture.Notice));
+        else actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));
 
         var settings = new MenuItem { Header = "设置中心" };
         settings.Click += (_, _) => OpenSettings();

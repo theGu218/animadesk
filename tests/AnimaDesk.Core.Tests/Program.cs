@@ -403,7 +403,8 @@ public static partial class Program
             True(seen.Count >= 12, "应包含新增的四个全身动作");
             True(seen.Contains(DailyGesture.Greet), "挥手可被自主选中");
             True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
-            Eq(Enum.GetValues<DailyGesture>().Length - 1, seen.Count, "除手动专属外的动作均可被选中");
+            True(!seen.Contains(DailyGesture.Notice), "新消息提醒预演仅手动点播");
+            Eq(Enum.GetValues<DailyGesture>().Length - 2, seen.Count, "除手动专属（垂翅委屈、新消息提醒）外的动作均可被选中");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
@@ -4116,23 +4117,29 @@ public static partial class Program
     {
         Console.WriteLine("[MotionFeelEngine]");
 
-        Run("待机呼吸幅值合法且有律动（ScaleY ±0.015 量级，位移/旋转归零）", () =>
+        Run("待机呼吸带轻摇（ScaleY ±0.02 呼吸、旋转 ±0.9° 轻摇、横向微漂）", () =>
         {
             var e = new MotionFeelEngine();
             double minSy = double.MaxValue, maxSy = double.MinValue;
             double minSx = double.MaxValue, maxSx = double.MinValue;
-            for (int i = 0; i < 500; i++) // 约 8 秒，覆盖两个多呼吸周期
+            double minRot = double.MaxValue, maxRot = double.MinValue;
+            double minOx = double.MaxValue, maxOx = double.MinValue;
+            for (int i = 0; i < 500; i++) // 约 8 秒，覆盖一个多呼吸与轻摇周期
             {
                 var t = e.Update(16, PetBehaviorPhase.Idle, 0, 0, false);
                 AssertTransformSane(t, $"Idle 第 {i} 帧");
                 minSy = Math.Min(minSy, t.ScaleY); maxSy = Math.Max(maxSy, t.ScaleY);
                 minSx = Math.Min(minSx, t.ScaleX); maxSx = Math.Max(maxSx, t.ScaleX);
-                True(Math.Abs(t.OffsetX) < 0.5 && Math.Abs(t.OffsetY) < 0.5, "Idle 位移应平滑归零");
-                True(Math.Abs(t.RotationDeg) < 0.5, "Idle 旋转应平滑归零");
+                minRot = Math.Min(minRot, t.RotationDeg); maxRot = Math.Max(maxRot, t.RotationDeg);
+                minOx = Math.Min(minOx, t.OffsetX); maxOx = Math.Max(maxOx, t.OffsetX);
+                True(Math.Abs(t.OffsetY) < 0.5, "Idle 不应上下跳动");
             }
-            True(maxSy - minSy > 0.01, $"待机呼吸应有明显律动（幅值 {maxSy - minSy}）");
-            True(minSy >= 0.98 && maxSy <= 1.02, $"ScaleY 呼吸幅值应在 ±0.02 内 [{minSy},{maxSy}]");
-            True(minSx >= 0.985 && maxSx <= 1.015, $"ScaleX 呼吸幅值应在 ±0.015 内 [{minSx},{maxSx}]");
+            True(maxSy - minSy > 0.02, $"待机呼吸应有明显律动（幅值 {maxSy - minSy}）");
+            True(minSy >= 0.975 && maxSy <= 1.025, $"ScaleY 呼吸幅值应在 ±0.025 内 [{minSy},{maxSy}]");
+            True(minSx >= 0.983 && maxSx <= 1.017, $"ScaleX 呼吸幅值应在 ±0.017 内 [{minSx},{maxSx}]");
+            True(maxRot - minRot > 0.8, $"待机应有轻摇（幅值 {maxRot - minRot}）");
+            True(Math.Abs(minRot) < 1.3 && Math.Abs(maxRot) < 1.3, $"轻摇应在 ±1.3° 内 [{minRot},{maxRot}]");
+            True(maxOx - minOx > 0.8 && Math.Abs(minOx) < 2.0 && Math.Abs(maxOx) < 2.0, $"横向漂移应微幅 [{minOx},{maxOx}]");
         });
 
         Run("睡觉深沉呼吸幅值更大（5 秒周期，ScaleY ±0.020 量级）", () =>

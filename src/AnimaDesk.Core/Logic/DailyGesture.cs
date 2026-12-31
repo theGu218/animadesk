@@ -5,7 +5,7 @@ internal enum DailyGesture
     TailPeek, WingStretch, DrowsyNod,
     SlowBlink, HeadTilt, ShyGlance, TailSway, WingFlick,
     WeightShift, CuffTidy, BodyStretch, EyeRub, HappyHop,
-    Greet, Droop
+    Greet, Droop, Notice
 }
 
 internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, double Strength)
@@ -36,6 +36,7 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
         DailyGesture.HappyHop => 1250,
         DailyGesture.Greet => 2250, // 含发尾/尾巴 0.24s 的跟随收势
         DailyGesture.Droop => 2950,
+        DailyGesture.Notice => 2050, // 含发尾/尾巴 0.24s 的跟随收势
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -77,6 +78,12 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
     // Droop：0.08~0.58s 蔫下去 → 保持到 1.95s（期间极轻左右轻摇）→ 2.62s 前自己缓过来。
     internal static double DroopEnvelope(double t) => Window(t, .08, .58, 1.95, 2.62);
     internal static double DroopSway(double t) => DroopEnvelope(t) * Math.Sin((t - .58) * 5.2);
+
+    // ---- 新消息提醒预演（Notice）----
+    // 0~0.44s 挺直并轻抖翅膀 → 0.22~1.78s 歪头看向一侧，中间 0.66~1.42s 轻点两下头 → 1.78s 前回正。
+    internal static double NoticePerk(double t) => Window(t, 0, .14, .22, .44);
+    internal static double NoticeTilt(double t) => Window(t, .22, .52, 1.38, 1.78);
+    internal static double NoticeBeat(double t) => Window(t, .66, .78, 1.28, 1.42) * Math.Sin((t - .64) * 11.0);
 
     private double HopWeight => Math.Clamp(Strength, 0.0, 1.0);
 

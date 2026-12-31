@@ -191,7 +191,7 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    // 垂翅委屈只有手动点播/互动回应，不参与随机（等 P4 短期情绪有了前因再放开）。
+    // 垂翅委屈只有手动点播/互动回应（等 P4 短期情绪有了前因再放开）；新消息提醒是手动预演动作。
     private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
 
     private static DailyGesture[] BuildDailyChoices()
@@ -199,7 +199,7 @@ public sealed class AutonomousPetBrain
         var all = Enum.GetValues<DailyGesture>();
         var list = new List<DailyGesture>(all.Length);
         foreach (var kind in all)
-            if (kind != DailyGesture.Droop) list.Add(kind);
+            if (kind is not (DailyGesture.Droop or DailyGesture.Notice)) list.Add(kind);
         return list.ToArray();
     }
 

@@ -303,6 +303,22 @@ internal sealed partial class PoseRenderer
                 bend = -5.5 * droop;
                 break;
             }
+            case DailyGesture.Notice:
+            {
+                // 新消息提醒预演：先挺一下并轻抖翅膀，再歪头看向一侧轻点两下头，最后回正并在收势时轻眨一下。
+                double perk = DailyPose.NoticePerk(t), tiltEnv = DailyPose.NoticeTilt(t);
+                double beat = DailyPose.NoticeBeat(t);
+                gaze = .85 * tiltEnv;
+                turn = .40 * tiltEnv;
+                tilt = .085 * tiltEnv + .012 * perk;
+                nod = -3.6 * perk + 2.6 * beat;
+                eyes = .30 * DailyPose.Window(t, .06, .12, .16, .26)
+                    + .22 * DailyPose.Window(t, 1.72, 1.82, 1.88, 1.98);
+                wing = 8.5 * DailyPose.Window(t, .02, .12, .26, .48)
+                    + 3.0 * DailyPose.Window(t, .66, .78, 1.28, 1.42);
+                bend = .8 * wing;
+                break;
+            }
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
                 double first = Pulse(t, .83, .90, .39);
