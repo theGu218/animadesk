@@ -8,7 +8,7 @@ namespace AnimaDesk.Core.Tests;
 /// AnimaDesk.Core 纯逻辑单元测试入口：零外部 NuGet 依赖，自带断言与汇总。
 /// 任一断言失败会输出明确原因并以非零退出码结束。
 /// </summary>
-public static class Program
+public static partial class Program
 {
     private static int _pass;
     private static int _fail;
@@ -37,6 +37,7 @@ public static class Program
         RunHeadPatTests(manifest);
         RunPersonalityTests();
         RunCadenceChecks(manifest);
+        RunLifeRhythmChecks(manifest);
         RunDailyGestureTests();
         RunMicroRoutineTests(manifest);
         RunNearbyTests(manifest);

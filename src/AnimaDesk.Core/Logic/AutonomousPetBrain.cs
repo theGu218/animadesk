@@ -208,6 +208,7 @@ public sealed class AutonomousPetBrain
 
     internal CompanionPersonality Personality { get; } = new();
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
+    private readonly StudyRhythm _studyRhythm = new();
     private PetActionState? _lastActivity;
     private PetActionState? _lastChoice;
     private PetActionState _activityState; // 当前 Activity 动作（ReadBook / Coding）
@@ -556,6 +557,7 @@ public sealed class AutonomousPetBrain
         double dtMs = Math.Min(deltaMs, MaxStepMs);
         double dt = dtMs / 1000.0;
         _yawnCooldownMs = Math.Max(0, _yawnCooldownMs - dtMs);
+        _studyRhythm.Advance(_phase, HoldingPose, dtMs);
         _lastMode = mode;
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
@@ -836,8 +838,9 @@ public sealed class AutonomousPetBrain
         }
 
         // 两套素材都在时交替学习内容，穿插的短动作不抹掉学习记录。
-        bool read = Has(PetActionState.ReadBook);
-        bool code = Has(PetActionState.Coding);
+        // 只限制下一次自主学习。只能坐时保留空手晃腿，仍按正常间隔检查能否飞走。
+        bool read = !_studyRhythm.OnBreak && Has(PetActionState.ReadBook);
+        bool code = !_studyRhythm.OnBreak && Has(PetActionState.Coding);
         bool bookFirst = quiet;
         if (read && code)
         {
@@ -1322,6 +1325,7 @@ public sealed class AutonomousPetBrain
     // 播放完整的阅读或编程动作，由播放完成回调收尾。
     private void EnterActivity(PetActionState state)
     {
+        _studyRhythm.BeginStudy();
         _detachedWhileStudying = false;
         _phase = PetBehaviorPhase.Activity;
         _activityState = state;
