@@ -18,6 +18,7 @@ internal sealed partial class PoseRenderer
                     .34 * Pulse(time - 1.12, .44, .49, .54),
                 DailyGesture.WingStretch => -.18 * Pulse(time - .44, .52, 1.20, .56),
                 DailyGesture.DrowsyNod => .20 * Pulse(time - 2.68, .24, .30, .36),
+                DailyGesture.HappyHop => .55 * DailyPose.Window(time, .16, .32, .46, .72),
                 _ => 0
             };
             double root = Drive(t);

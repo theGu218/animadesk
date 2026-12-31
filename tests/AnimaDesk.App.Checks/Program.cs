@@ -714,7 +714,11 @@ internal static partial class Program
             var dailyMenu = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "日常小动作");
-            Check(dailyMenu.Items.Count >= 12, "十二种小动作均可点播");
+            var actionItems = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
+                .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>().ToList();
+            Check(dailyMenu.Items.Count >= 11, "日常小动作均可点播（歪头已移到主菜单）");
+            Check(actionItems.Any(i => i.Header.ToString() == "开心跳一下") &&
+                actionItems.Any(i => i.Header.ToString() == "歪头看你"), "开心跳一下与歪头看你保留在互动小动作菜单");
             brain.BeginDrag(400, 400);
             brain.SetParkingMode(ParkingMode.StandInPlace, new WorldSnapshot([], []), true);
             brain.EndDrag(new WorldSnapshot([], []), true);

@@ -247,6 +247,16 @@ internal sealed partial class PoseRenderer
                 nod = 5 * Pulse(t, .22, .24, .25) - 9 * arms;
                 eyes = Pulse(t - .27, .20, 1.17, .23);
                 break;
+            case DailyGesture.HappyHop:
+                // 开心小跳：随起跳双翼展开轻扇（翼尖慢半拍），手臂抬起、腾空闭眼、落地轻点头。
+                wing = HopWing(t);
+                bend = .62 * HopWing(t - .07);
+                arms = DailyPose.Window(t, .14, .26, .56, .92);
+                nod = 3 * DailyPose.Window(t, 0, .14, .16, .22) - 5 * DailyPose.Window(t, .18, .26, .30, .44)
+                    + 6 * DailyPose.Window(t, .62, .69, .72, .96);
+                tilt = .055 * DailyPose.HopAirAt(t);
+                eyes = DailyPose.Window(t, .27, .37, .43, .55);
+                break;
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
                 double first = Pulse(t, .83, .90, .39);
@@ -295,4 +305,8 @@ internal sealed partial class PoseRenderer
         _frame.WritePixels(new Int32Rect(0, 0, W, H), _output, W * 4, 0);
         return _frame;
     }
+
+    // 起跳后双翼张开并轻扇：腾空时振幅最大，落地自动收回。
+    private static double HopWing(double time) =>
+        (12 + 6 * Math.Cos((time - .18) * 30.0)) * DailyPose.HopAirAt(time);
 }

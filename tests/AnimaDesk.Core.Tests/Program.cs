@@ -401,7 +401,8 @@ public static partial class Program
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
             True(seen.Count >= 12, "应包含新增的四个全身动作");
-            Eq(Enum.GetValues<DailyGesture>().Length, seen.Count, "动作均可被选中");
+            Eq(Enum.GetValues<DailyGesture>().Length - 1, seen.Count, "日常动作均可被选中");
+            True(!seen.Contains(DailyGesture.HappyHop), "开心跳仅手动点播，不改变自主节奏");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
@@ -485,6 +486,41 @@ public static partial class Program
             b.EndDrag(new WorldSnapshot(world.WorkAreas, [floor, new PerchSurface(81, SurfaceKind.WindowTop, 300, 900, 180)]), true);
             Eq(81L, b.Body.PerchedSurfaceId, "只够坐的窗沿");
             True(!b.PlayDaily(DailyGesture.TailPeek), "不能站起");
+        });
+
+        Run("开心跳曲线：腾空 24 像素、起落连续、不穿地、结束回正", () =>
+        {
+            Eq(1250.0, DailyPose.DurationMs(DailyGesture.HappyHop), "时长");
+            var start = new DailyPose(DailyGesture.HappyHop, 0, 1);
+            Near(0, start.HopLift, 1e-9, "起始贴地");
+            Near(1, start.HopScaleX, 1e-9, "起始不挤压 X");
+            Near(1, start.HopScaleY, 1e-9, "起始不挤压 Y");
+            var end = new DailyPose(DailyGesture.HappyHop, 1.249, 1);
+            Near(0, end.HopLift, 1e-9, "收尾贴地");
+            Near(1, end.HopScaleX, 1e-9, "收尾回正 X");
+            Near(1, end.HopScaleY, 1e-9, "收尾回正 Y");
+            double prevLift = 0, prevX = 1, prevY = 1, peak = 0, highY = 1, lowY = 1;
+            for (int ms = 1; ms <= 1250; ms++)
+            {
+                var p = new DailyPose(DailyGesture.HappyHop, ms / 1000.0, 1);
+                True(p.HopLift >= 0, $"腾空高度不能为负 {ms}");
+                True(Math.Abs(p.HopLift - prevLift) < .25, $"腾空曲线连续 {ms}");
+                True(Math.Abs(p.HopScaleY - prevY) < .01 && Math.Abs(p.HopScaleX - prevX) < .01, $"挤压曲线连续 {ms}");
+                prevLift = p.HopLift; prevX = p.HopScaleX; prevY = p.HopScaleY;
+                peak = Math.Max(peak, p.HopLift); highY = Math.Max(highY, p.HopScaleY); lowY = Math.Min(lowY, p.HopScaleY);
+            }
+            Near(DailyPose.HopHeightPx, peak, .05, "跳起高度");
+            True(highY > 1.05, "起跳拉伸");
+            True(lowY < .90, "蓄力或落地压扁");
+            var crouch = new DailyPose(DailyGesture.HappyHop, .14, 1);
+            True(crouch.HopScaleY < .90 && crouch.HopLift == 0, "蓄力时压扁不离地");
+            var land = new DailyPose(DailyGesture.HappyHop, .69, 1);
+            True(land.HopScaleY < .90 && land.HopLift == 0, "落地时压扁");
+            var other = new DailyPose(DailyGesture.HeadTilt, .4, 1);
+            Eq(0.0, other.HopLift, "其他动作不离地");
+            Eq(1.0, other.HopScaleY, "其他动作不挤压");
+            var half = new DailyPose(DailyGesture.HappyHop, .14, .5);
+            Near(1 + (crouch.HopScaleY - 1) / 2, half.HopScaleY, 1e-9, "收势按强度衰减");
         });
     }
 
@@ -4841,7 +4877,7 @@ public static partial class Program
                 var b = NewBrain(new ScriptedRandom());
                 b.SetParkingMode(ParkingMode.StandInPlace, world, true);
                 b.SetFrequency(ActivityFrequency.Energetic);
-                var options = one ? AnimSet(PetActionState.Wave) : AnimSet(PetActionState.WaitConfirm, PetActionState.Wave);
+                var options = one ? AnimSet(PetActionState.Wave) : AnimSet(PetActionState.Think, PetActionState.Wave);
                 PetActionState? last = null;
                 for (int round = 0; round < 6; round++)
                 {

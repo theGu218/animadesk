@@ -34,6 +34,11 @@ internal sealed partial class PoseRenderer
                     right = -86 * Stretch(t - .12);
                     wrist = 3.5 * Math.Sin(6 * t) * Stretch(t);
                     break;
+                case DailyGesture.HappyHop:
+                    double hop = DailyPose.Window(t, .14, .26, .56, .92);
+                    left = 46 * hop;
+                    right = -42 * DailyPose.Window(t, .14, .26, .62, .98);
+                    break;
                 case DailyGesture.EyeRub:
                     double raise = Pulse(t - .12, .82, 1.93, .89);
                     left = 159 * raise;

@@ -46,6 +46,23 @@ internal static partial class Program
             throw new ArgumentException($"{name} 的时间范围为 0～{duration} 秒，起点不能晚于终点，倍速为 0.25～2");
         var region = PreviewRegion(options.GetValueOrDefault("--focus", "face"));
         var render = Gesture(poses, front, half, closed, name);
+        int liftPad = 0;
+        if (name == "HappyHop")
+        {
+            // 腾空与挤压在主窗由界面变换施加；预览用同样的脚底锚点合成到加高画布。
+            var inner = render;
+            var kindValue = Enum.Parse(pose.GetProperty("Kind")!.PropertyType, name);
+            var lift = pose.GetProperty("HopLift", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var scaleX = pose.GetProperty("HopScaleX", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var scaleY = pose.GetProperty("HopScaleY", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            render = (seconds, weight) =>
+            {
+                var poseValue = Activator.CreateInstance(pose, kindValue, seconds, weight)!;
+                return HopPreviewFrame(inner(seconds, weight), (double)lift.GetValue(poseValue)!,
+                    (double)scaleX.GetValue(poseValue)!, (double)scaleY.GetValue(poseValue)!);
+            };
+            liftPad = HopPreviewPad;
+        }
         List<BitmapSource>[] clips = [new(), new(), new()];
         // ExportPreview 每帧 50 毫秒。限制帧数，并只保留预览尺寸，避免长期持有原尺寸可写位图。
         int Steps(double rate) => (int)Math.Ceiling((to - from) * 20 / rate - 1e-9);
@@ -59,12 +76,13 @@ internal static partial class Program
             double t = i == selected ? to : from + i * speed / 20;
             times.Add(t);
             var frame = render(t);
-            clips[0].Add(PreviewTile(frame, new Int32Rect(0, 0, Width, Height)));
-            clips[1].Add(PreviewTile(frame, region));
+            clips[0].Add(PreviewTile(frame, new Int32Rect(0, 0, Width, Height + liftPad)));
+            clips[1].Add(PreviewTile(frame, new Int32Rect(region.X, region.Y + liftPad, region.Width, region.Height)));
         }
         if (speed == 1) clips[2] = clips[1];
         else for (int i = 0; i <= normal; i++)
-            clips[2].Add(PreviewTile(render(i == normal ? to : from + i / 20.0), region));
+            clips[2].Add(PreviewTile(render(i == normal ? to : from + i / 20.0),
+                new Int32Rect(region.X, region.Y + liftPad, region.Width, region.Height)));
 
         ExportPreview(clips, [$"{name} · {speed:g}×", $"局部 · {speed:g}×", "局部 · 原速"],
             Math.Max(normal, selected) + 9, stem + ".gif");
@@ -91,6 +109,26 @@ internal static partial class Program
             x >= 0 && y >= 0 && w > 0 && h > 0 && x <= Width - w && y <= Height - h)
             return new Int32Rect(x, y, w, h);
         throw new ArgumentException("--focus 支持 face、hair、left、right、hem、tail 或原画范围内的 x,y,宽,高");
+    }
+
+    private const int HopPreviewPad = 56;
+
+    // 与主窗 MotionScale/MotionTranslate 相同的脚底锚点 (0.5, 0.965)：先按脚底缩放，再向上平移 2×lift 像素（画布整体下移 pad 留出头顶空间）。
+    private static BitmapSource HopPreviewFrame(BitmapSource frame, double liftDip, double scaleX, double scaleY)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new System.Windows.Media.TranslateTransform(0, HopPreviewPad - 2 * liftDip));
+            dc.PushTransform(new System.Windows.Media.ScaleTransform(scaleX, scaleY, 192, 401.4));
+            dc.DrawImage(frame, new Rect(0, 0, Width, Height));
+            dc.Pop();
+            dc.Pop();
+        }
+        var canvas = new RenderTargetBitmap(Width, Height + HopPreviewPad, 96, 96, PixelFormats.Pbgra32);
+        canvas.Render(visual);
+        canvas.Freeze();
+        return canvas;
     }
 
     private static BitmapSource PreviewTile(BitmapSource frame, Int32Rect region)

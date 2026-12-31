@@ -14,6 +14,7 @@ internal sealed partial class PoseRenderer
                 DailyGesture.HeadTilt => -Pulse(t - .2, .54, 1.11, .55),
                 DailyGesture.ShyGlance => .52 * Pulse(t - .19, .4, .94, .48),
                 DailyGesture.TailPeek => Pulse(t - .25, .55, 1.65, .65),
+                DailyGesture.HappyHop => .5 * DailyPose.Window(t, .14, .34, .46, .76),
                 DailyGesture.WingStretch => -.55 * Pulse(t - .19, .64, 1.29, .78),
                 DailyGesture.DrowsyNod => .45 * Pulse(t, .83, .90, .39) -
                     .9 * Pulse(t - 1.12, 1, 1.34, .32) + .3 * Pulse(t - 2.62, .20, .22, .51),

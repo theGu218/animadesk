@@ -35,8 +35,9 @@ public sealed class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
+    // 挥手、思考、背手检查仍用旧主图集表情；歪头与开心跳已改为 60fps 网格小动作（DailyGesture）。
     private static readonly PetActionState[] Gestures =
-        { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Jump, PetActionState.Wave };
+        { PetActionState.Think, PetActionState.Review, PetActionState.Wave };
 
     private readonly Random _random;
 
@@ -190,7 +191,17 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    private static readonly DailyGesture[] DailyChoices = Enum.GetValues<DailyGesture>();
+    // 开心跳先只在菜单手动点播，不改变现有自主生活节奏（旧的 5 帧 Jump 已从自动池移除）。
+    private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
+
+    private static DailyGesture[] BuildDailyChoices()
+    {
+        var all = Enum.GetValues<DailyGesture>();
+        var list = new List<DailyGesture>(all.Length);
+        foreach (var kind in all)
+            if (kind != DailyGesture.HappyHop) list.Add(kind);
+        return list.ToArray();
+    }
 
     private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {

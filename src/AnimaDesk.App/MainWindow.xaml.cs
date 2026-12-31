@@ -403,7 +403,12 @@ public partial class MainWindow : Window
         // 驱动二阶弹簧生命感微动（呼吸、步行重心、飞行前倾、拖拽钟摆、落地 Q 弹）。
         var motionPhase = flying && step.Phase == PetBehaviorPhase.Idle ? PetBehaviorPhase.Fly : step.Phase;
         var motion = _motionFeel.Update(deltaMs, motionPhase, step.VelocityX, step.VelocityY, step.JustLanded);
-        ApplyMotionTransform(motion);
+        // 开心小跳：腾空位移与挤压拉伸叠加在弹簧微动之上，仍以脚底为锚点。
+        var hop = _brain.DailyPose;
+        if (hop is { Kind: DailyGesture.HappyHop } jump)
+            motion = new MotionTransform(motion.OffsetX, motion.OffsetY, motion.ScaleX * jump.HopScaleX,
+                motion.ScaleY * jump.HopScaleY, motion.RotationDeg);
+        ApplyMotionTransform(motion, hop?.HopLift ?? 0);
 
         RenderFrame(frameToRender);
         // 首次同步解码消耗的时间不能让下一次 Tick 越过开头几格。
@@ -427,14 +432,14 @@ public partial class MainWindow : Window
         _bubble.Present(line, now);
     }
 
-    private void ApplyMotionTransform(MotionTransform xf)
+    private void ApplyMotionTransform(MotionTransform xf, double liftDip = 0)
     {
         var dpi = VisualTreeHelper.GetDpi(this);
         MotionScale.ScaleX = xf.ScaleX;
         MotionScale.ScaleY = xf.ScaleY;
         MotionRotate.Angle = xf.RotationDeg;
         MotionTranslate.X = xf.OffsetX / dpi.DpiScaleX;
-        MotionTranslate.Y = xf.OffsetY / dpi.DpiScaleY;
+        MotionTranslate.Y = xf.OffsetY / dpi.DpiScaleY - liftDip;
     }
 
     private bool TryComputeGaze(double deltaMs, out GridCoord gazeFrame)
@@ -756,22 +761,11 @@ public partial class MainWindow : Window
         var actionRoot = new MenuItem { Header = "互动小动作" };
         if (HasDragonRig)
         {
-            void AddDaily(string label, DailyGesture kind)
-            {
-                var item = new MenuItem { Header = label };
-                item.Click += (_, _) =>
-                {
-                    if (_brain?.PlayDaily(kind) != true) return;
-                    _player.CancelHeadPat();
-                    ResetIdleEffects();
-                };
-                _dailyMenu.Items.Add(item);
-            }
+            void AddDaily(string label, DailyGesture kind) => _dailyMenu.Items.Add(MakeDailyItem(label, kind));
             AddDaily("偷偷瞄尾巴", DailyGesture.TailPeek);
             AddDaily("舒展小翅膀", DailyGesture.WingStretch);
             AddDaily("困得点点头", DailyGesture.DrowsyNod);
             AddDaily("慢悠悠地眨眼", DailyGesture.SlowBlink);
-            AddDaily("歪头观察", DailyGesture.HeadTilt);
             AddDaily("偷偷看你", DailyGesture.ShyGlance);
             AddDaily("轻摆尾尖", DailyGesture.TailSway);
             AddDaily("抖抖一侧翅膀", DailyGesture.WingFlick);
@@ -782,8 +776,12 @@ public partial class MainWindow : Window
             actionRoot.Items.Add(_dailyMenu);
         }
         actionRoot.Items.Add(MakeActionItem("挥手打招呼", PetActionState.Wave));
-        actionRoot.Items.Add(MakeActionItem("开心跳一下", PetActionState.Jump));
-        actionRoot.Items.Add(MakeActionItem("歪头看你", PetActionState.WaitConfirm));
+        if (HasDragonRig)
+        {
+            // 原「开心跳一下」「歪头看你」是 5～6 帧旧图集，改为 60fps 网格小动作。
+            actionRoot.Items.Add(MakeDailyItem("开心跳一下", DailyGesture.HappyHop));
+            actionRoot.Items.Add(MakeDailyItem("歪头看你", DailyGesture.HeadTilt));
+        }
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
         actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
         actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
@@ -931,6 +929,18 @@ public partial class MainWindow : Window
             _brain.ForceFlyTo(floor, center);
             SyncMenus();
         }
+    }
+
+    private MenuItem MakeDailyItem(string header, DailyGesture kind)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) =>
+        {
+            if (_brain?.PlayDaily(kind) != true) return;
+            _player.CancelHeadPat();
+            ResetIdleEffects();
+        };
+        return item;
     }
 
     private MenuItem MakeActionItem(string header, PetActionState state)
