@@ -1562,11 +1562,18 @@ public sealed class AutonomousPetBrain
     }
 
     // 临时测试入口（动作 001 左转收步验收专用，验收完连同右键菜单「向左走（测试）」一起删）。
-    // 站在平台上且空闲时立即向左走约五步，不依赖随机自主决策；其它阶段返回 false，由菜单安静忽略。
+    // 站在平台上、或开着「附近活动」在空白处（_perchedId 为空、Nearby 有效）且空闲时，
+    // 立即向左走约五步，不依赖随机自主决策；其它阶段返回 false，由菜单安静忽略。
     internal bool WalkLeftForTest()
     {
-        if (_phase != PetBehaviorPhase.Idle || _perchedId is not long) return false;
-        StartWalk(CenterX - Math.Max(160, 5 * 64 * _height / 416));
+        if (_phase != PetBehaviorPhase.Idle) return false;
+        double target = CenterX - Math.Max(160, 5 * 64 * _height / 416);
+        if (Nearby is { } local)
+            target = Math.Max(target, local.Bounds.Left + _width / 2 + 1); // 不走出附近活动范围，免得贴边空走
+        else if (_perchedId is not long)
+            return false;
+        if (CenterX - target < 40) return false;
+        StartWalk(target);
         return true;
     }
 

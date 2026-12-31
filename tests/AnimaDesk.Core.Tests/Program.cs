@@ -2819,6 +2819,18 @@ public static partial class Program
             Eq(64, b.RecordedWalkFrame ?? -1, "左向从正面起步");
             True(b.WalkRemaining > 100, "目标在左侧且有一段距离");
             True(b.Body.CenterX <= before + .01, "起步方向向左");
+
+            // 附近活动（原地站立 + 附近活动）：此时不在平台上（_perchedId 为空、Nearby 有效），同样要能向左走。
+            var roam = new PetSettings { Parking = ParkingMode.StandInPlace, RoamNearby = true };
+            var n = new AutonomousPetBrain(1710, 16, 192, 208, new Random(31));
+            n.RestoreParking(roam, world, set);
+            for (int i = 0; i < 3000 && !(n.Phase == PetBehaviorPhase.Idle && n.Nearby is not null); i++)
+                n.Step(16, world, CompanionMode.Lively, true, false, set);
+            True(n.Nearby is not null && n.Phase == PetBehaviorPhase.Idle, "进入附近活动空闲");
+            True(n.WalkLeftForTest(), "附近活动空闲时应能触发测试左走");
+            n.Step(16, world, CompanionMode.Lively, true, false, set);
+            Eq(PetBehaviorPhase.Walk, n.Phase, "进入散步");
+            True(n.WalkRemaining > 40, "目标在左侧");
         });
 
         // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。
