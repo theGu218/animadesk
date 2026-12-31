@@ -1032,6 +1032,35 @@ internal static partial class Program
             open.PerformClick();
             Flush();
             Check(app.Windows.OfType<Window>().Count(w => w != panel && w != pet && w.IsVisible) == 1, "关闭后可以重开");
+            // 仅在隔离窗口中推进实际图集，验证最容易重复学习的低净空窗沿。
+            var edgeWorld = new WorldSnapshot([new ScreenRect(0, 0, 1200, 960)],
+                [new PerchSurface(17, SurfaceKind.WindowTop, 150, 850, 180)]);
+            brain.BeginDrag(404, 17);
+            brain.SyncBodyGeometry(404, 17, 192, 208, edgeWorld, true);
+            brain.SetParkingMode(ParkingMode.StandInPlace, edgeWorld, true);
+            brain.EndDrag(edgeWorld, true);
+            brain.SetFrequency(ActivityFrequency.VeryEnergetic);
+            void TickSeat()
+            {
+                player.Advance(50);
+                var step = brain.Step(50, edgeWorld, CompanionMode.Lively, true, false, available);
+                if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                Invoke("RenderFrame", player.CurrentFrameRef);
+                Check(step.PerchedSurfaceId == 17 && ((Image)pet.FindName("SpriteImage")).Source is BitmapSource,
+                    "休息时应保留窗沿和可见角色");
+            }
+            TickSeat();
+            Invoke("PlayInteraction", PetActionState.ReadBook);
+            for (int i = 0; i < 310; i++) TickSeat();
+            for (int i = 0; i < 380; i++)
+            {
+                TickSeat();
+                Check(player.CurrentState == PetActionState.SitDangle, "读完书应保留空手坐姿");
+            }
+            Invoke("PlayInteraction", PetActionState.Coding);
+            TickSeat();
+            Check(player.CurrentState == PetActionState.Coding, "休息时仍可点播编程");
+            Console.WriteLine("低净空窗沿阅读、空手坐姿休息、点播编程通过");
             // 关闭主窗会结束整个 WPF 应用，重新打开常驻点的检查放在最后。
             var reopened = new MainWindow(model, Path.Combine(folder, model.Spritesheet), savedAway, store)
                 { Opacity = 0, ShowActivated = false };
