@@ -217,7 +217,8 @@ function studyFrames(){
   const [beforeBook,book]=separate(reader,seat,bookEdge);
   const [beforeLid,lid]=separate(coder,seat,lidEdge);
   const atRest=(x,y)=>[25+x*.282,42+y*.282];
-  const base=skin(empty(),seat,atRest);
+  // 进入/退出与主循环统一画稿：空手坐姿也取自本动作的设计稿底图（书/盖区域已由 separate 还原为空手）。
+  const baseOf=computer=>skin(empty(),computer?beforeLid:beforeBook,atRest);
   function render(computer, {opening=1,look=0,blink=0,turn=0,kick=0,tilt=0,tap=0,nod=0}={}){
     const closed=1-opening;
     const art=computer?beforeLid:beforeBook;
@@ -260,49 +261,71 @@ function studyFrames(){
     }
     return scene;
   }
-  // 从裙边收回双手，纸页和合起的电脑先以侧边朝向观众，再转到膝盖上。
-  // 收尾沿相同的关节轨迹反向播放，书和电脑各自保持不同的厚度和握持位置。
-  const reach=(computer,i)=>{
-    const t=ease(i,0,8), gather=ease(i,0,6), lift=ease(i,3,9);
-    const surface=skin(empty(),seat,(x,y)=>{
+  // 进入/退出过渡：从"空手坐姿（设计稿底图）"经伸手取物，收拢到 render(opening=0) 的闭合姿势。
+  // r（0→1）双手从裙边收拢并端起书/电脑；s（0→1）并入 render 的 closed 变形（肩/袖/头与书/盖位置），
+  // r=1、s=1 时与 render(opening=0) 逐像素一致，进入段与主循环不再换画或跳姿势；退出段原样倒放。
+  function enterPose(computer, r, s){
+    const art=computer?beforeLid:beforeBook;
+    const t=ease(r,0,1), gather=ease(r,0,.75), follow=ease(r,.35,1), lift=ease(r,.1,1);
+    const reach=(x,y)=>{
+      const k=1-s;
       const wrist=zone(x,y,x<565?348:808,936,232,235);
       const head=ease(y,757,609);
       const sign=x<565?1:-1;
-      // 手指随道具上抬，伸到封面和盖板后面，避免和握持姿势的指尖重叠。
-      const follow=ease(i,4,8);
       const inward=computer?109+(sign>0?63:0)*follow:92+35*follow;
-      return atRest(x+sign*inward*gather*wrist,
-        y-(9+55*follow)*gather*wrist+5*t*head);
+      return [x+sign*inward*gather*wrist*k,
+              y-(9+55*follow)*gather*wrist*k+5*t*head*k];
+    };
+    const closed=(x,y)=>{
+      const head=ease(y,774,597);
+      const side=x<573?-1:1;
+      const sleeve=zone(x,y,x<561?375:748,824,93,124);
+      const shoulder=computer?0:s*sleeve;
+      return [x-28*side*shoulder, y-7*s*head+74*shoulder];
+    };
+    const scene=skin(empty(),art,(x,y)=>{
+      const [u,v]=reach(x,y);
+      const [u2,v2]=closed(u,v);
+      return atRest(u2,v2);
     },7);
-    if(i<3)return surface;
-    const plate=computer?lid:book;
-    const rise=computer?56:54;
-    const bend=1-lift;
-    skin(surface,plate,(x,y)=>{
-      if(computer){
+    if(r<.3)return scene; // 与旧时间轴一致：前两帧不画道具
+    if(computer){
+      skin(scene,lid,(x,y)=>{
         const h=953-.198*(x-640)-y;
-        const u=x-1.28*h, v=y+h-.425*h;
-        return atRest(u-104*bend,913+(v-913)*(.24+.76*lift)+rise*bend);
-      }
-      const side=x<560?-1:1;
-      const u=x-side*66*ease(Math.abs(x-561),0,147);
-      return atRest(u,948+(y-900)*(.12+.69*lift)+rise*bend);
-    },5);
-    return surface;
-  };
-  const enter=computer=>[base,...sequence(8,i=>reach(computer,i+1)),
-    ...sequence(11,i=>render(computer,{opening:ease(i,0,10),look:.3*i/10,blink:clamp(1-Math.abs(i-2)/2)}))];
+        const angle=1.55, depth=h*sin(angle);
+        const u1=x-1.28*h-104*(1-lift), v1=913+((y+h-.425*h)-913)*(.24+.76*lift)+56*(1-lift);
+        const u2=x-1.28*depth, v2=y+h*(1-cos(angle))-.425*depth;
+        return atRest(lerp(u1,u2,s),lerp(v1,v2,s));
+      },6);
+    }else{
+      skin(scene,book,(x,y)=>{
+        const side=x<560?-1:1;
+        const fold=side*66*ease(Math.abs(x-561),0,147);
+        const grip=zone(x,y,x<560?396:732,827,61,55);
+        const u1=x-fold, v1=948+(y-900)*(.12+.69*lift)+54*(1-lift);
+        const u2=x-fold+grip*3*side, v2=900+(y-900)*.81+48;
+        return atRest(lerp(u1,u2,s),lerp(v1,v2,s));
+      },5);
+    }
+    return scene;
+  }
+  const enter=computer=>[baseOf(computer),
+    ...sequence(5,i=>enterPose(computer,(i+1)/5,0)),
+    ...sequence(4,i=>enterPose(computer,1,(i+1)/4)),
+    ...sequence(10,i=>render(computer,{opening:ease(i+1,0,10),look:.3*(i+1)/10,blink:clamp(1-Math.abs((i+1)-2)/2)}))];
   // 密帧：静读摇摆 15→47 张（周期约 2.35s，即 20fps）；打字循环 20→48 张、倾身 12→24 张、点头 8→16 张。
   const reading=[...enter(false),
     ...sequence(47,i=>render(false,{look:i/23-1,kick:.86*sin(2*PI*i/47),nod:.65*sin(PI*i/47)})),
-    ...[.32,.76,1,.64,.18].map(blink=>render(false,{blink})),
+    // 眨眼期间视线从行尾(+1)顺带回到下一行行首(-1)，末帧睁开归 0，静读↔眨眼之间不再跳眼。
+    ...[.32,.76,1,.64,0].map((blink,k)=>render(false,{blink,look:1-2*(k+1)/6})),
     ...sequence(16,i=>render(false,{turn:(i+1)/17,look:cos(PI*(i+1)/17),nod:-.85*sin(PI*i/15)}))];
   sheet('reading-v2',8,reading);
+  // 打字段末尾 4 帧把敲击/视线/点头收回到 0，接倾身、点头或眨眼段时不再一帧归零。
   const typing=[...enter(true),
-    ...sequence(48,i=>render(true,{tap:sin(2*PI*i/8),look:.6*sin(i*.164),nod:.32*sin(i*.316)})),
+    ...sequence(48,i=>{const w=1-ease(i,43,47);return render(true,{tap:w*sin(2*PI*i/8),look:w*.6*sin(i*.164),nod:w*.32*sin(i*.316)});}),
     ...sequence(24,i=>render(true,{tilt:sin(PI*i/23),look:-.65*sin(PI*i/23),blink:clamp(1-Math.abs(i-12)/4)})),
     ...sequence(16,i=>render(true,{nod:1.45*sin(PI*i/15),tap:clamp(1-Math.abs(i-8)/4)})),
-    ...[.32,.73,1,.5].map(blink=>render(true,{blink}))];
+    ...[.32,.73,1,0].map(blink=>render(true,{blink}))];
   sheet('coding-v2',8,typing);
 }
 

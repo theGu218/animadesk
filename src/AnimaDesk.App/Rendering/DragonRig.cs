@@ -86,6 +86,30 @@ internal sealed partial class PoseRenderer
         double dip = 11 * Math.Pow(Math.Sin(Math.PI * progress), 2);
         double bend = Pulse(progress - .08, .36, .42, .42);
 
+        // 脸的位置差随坐姿画稿而变（空手坐姿与两张设计稿的脸彼此相差 2～6 像素），
+        // 直接从两张图的眼线墨迹重心量取，上下分段交接时五官不会突然平移；墨迹不足时沿用旧画稿标定值。
+        (double X, double Y) EyeInkCenter(uint[] pixels)
+        {
+            double total = 0, mx = 0, my = 0;
+            for (int y = 174; y < 218; y++)
+            for (int x = 128; x < 240; x++)
+            {
+                double ink = Math.Max(0, 135 - (int)((pixels[y * W + x] >> 8) & 255));
+                total += ink;
+                mx += ink * x;
+                my += ink * y;
+            }
+            return total > 0 ? (mx / total, my / total) : (double.NaN, double.NaN);
+        }
+        var standEyes = EyeInkCenter(_pose);
+        var seatEyes = EyeInkCenter(_eyes);
+        double faceX = -3, faceY = 4;
+        if (!double.IsNaN(standEyes.X) && !double.IsNaN(seatEyes.X))
+        {
+            faceX = Math.Clamp(seatEyes.X - standEyes.X, -12, 12);
+            faceY = Math.Clamp(seatEyes.Y - standEyes.Y, -4, 14);
+        }
+
         void Align(bool fromSeat)
         {
             double origin = fromSeat ? 1 : 0;
@@ -99,11 +123,10 @@ internal sealed partial class PoseRenderer
                 double train = Ease(x, 286, 330) * Ease(y, 265, 314);
                 double shoe = Ease(y, 331, 374) * Ease(dist, 72, 34);
                 double wing = Zone(x, y, side < 0 ? 76 : 300, 269, 66, 51);
-                // 坐姿原画的角向左约 4 像素、向下 1 像素，眼睛向左约 3、向下 4。
-                // 脸和角随同一条轨迹移动，肩以下再逐渐接入翅膀和衣袖的运动。
+                // 头顶与眼睛的错位沿脸的高度向下过渡，肩以下再逐渐接入翅膀和衣袖的运动。
                 double eyeLine = Ease(y, 90, 180);
-                double dx = (hips - origin) * ((-4 + eyeLine) * upper + 9 * side * wing);
-                double dy = dip * upper + (hips - origin) * (1 + 3 * eyeLine) * upper;
+                double dx = (hips - origin) * ((faceX - 1 + eyeLine) * upper + 9 * side * wing);
+                double dy = dip * upper + (hips - origin) * (1 + (faceY - 1) * eyeLine) * upper;
 
                 // 用当前裙宽反算原画坐标，锁定两侧花饰之间的区域，避免拉长裙边。
                 double spread = side < 0 ? 40 : 27;
