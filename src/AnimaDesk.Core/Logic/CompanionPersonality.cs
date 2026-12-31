@@ -14,6 +14,7 @@ internal sealed class CompanionPersonality
     private readonly int[] _indices = new int[4];
     internal CompanionMood Mood { get; private set; }
     internal int StudyBalance { get; private set; }
+    internal event Action? Patted;
 
     internal void Update(PetSettings settings, int hour, long now)
     {
@@ -26,6 +27,7 @@ internal sealed class CompanionPersonality
     {
         _contentUntil = now + 90_000;
         Mood = CompanionMood.Content;
+        Patted?.Invoke();
     }
 
     internal string? TryLine(PetSettings settings, CompanionMoment moment, long now)

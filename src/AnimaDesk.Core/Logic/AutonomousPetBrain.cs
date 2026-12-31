@@ -58,7 +58,7 @@ public sealed class AutonomousPetBrain
     private PetActionState _currentAnim = PetActionState.Idle;
 
     private (int Min, int Max) _idleSeconds = PresetRange(ActivityFrequency.Moderate);
-    private double _decisionMs;   // Idle 自主决策倒计时
+    private double _decisionMs;   // Idle 到下一次自主决策或已预留后续的倒计时
     private double _fallMs;       // Fall 阶段已下落时长
     private double _walkTargetX;  // 散步目标中心 X
     internal const double TurnBackDistance = 5;  // 余下这段距离时收拢双脚，开始回正。
@@ -140,7 +140,15 @@ public sealed class AutonomousPetBrain
     private double _seatDrop;
     private bool _detachedWhileStudying;
     private double _sitMs;        // Sit（窗沿晃腿）剩余时长
-    internal bool HoldingPose { get; set; }
+    internal bool HoldingPose
+    {
+        get;
+        set
+        {
+            field = value;
+            if (value) CancelRoutine();
+        }
+    }
     internal bool DailyGesturesEnabled { get; set; }
     internal int FlightPreparationMs { get; set; }
     internal bool CanPlayDaily => DailyGesturesEnabled && !NeedsSeat &&
@@ -159,6 +167,7 @@ public sealed class AutonomousPetBrain
 
     internal bool PlayDaily(DailyGesture kind)
     {
+        CancelRoutine();
         if (!CanPlayDaily) return false;
         if (DailyPose != null)
         {
@@ -181,16 +190,16 @@ public sealed class AutonomousPetBrain
 
     private static readonly DailyGesture[] DailyChoices = Enum.GetValues<DailyGesture>();
 
-    private DailyGesture PickDaily()
+    private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {
         // 先滤去上一次动作，困倦时偏爱慢眨眼和点头。
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
             Personality.Mood == CompanionMood.Sleepy &&
                 kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? 4 : 1;
         int total = 0;
-        foreach (var choice in DailyChoices) total += Weight(choice);
-        int roll = (int)(_random.NextDouble() * total);
-        foreach (var choice in DailyChoices)
+        foreach (var choice in choices) total += Weight(choice);
+        int roll = (int)(sample * total);
+        foreach (var choice in choices)
             if ((roll -= Weight(choice)) < 0) return choice;
         throw new InvalidOperationException("没有可用的日常动作");
     }
@@ -245,6 +254,8 @@ public sealed class AutonomousPetBrain
         _width = SanitizePositive(width, 192.0);
         _height = SanitizePositive(height, 208.0);
         _random = random ?? new Random();
+        // 即将合书时可能只做回弹，播放器不会进入 HoldingPose。
+        Personality.Patted += CancelRoutine;
         _decisionMs = RollIdleInterval();
     }
 
@@ -266,6 +277,8 @@ public sealed class AutonomousPetBrain
 
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         var perch = FindById(surfaces, id);
+        if (_followUp is { } pending && (perch is null || !CanContinue(pending.Kind, surfaces)))
+            CancelRoutine();
         if (perch is null)
         {
             _perchedId = null; // 平台已不可用，解除绑定
@@ -286,6 +299,7 @@ public sealed class AutonomousPetBrain
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
+        CancelRoutine();
         _parked = false;
         _justLanded = false;
         _seatDrop = _seatProgress = 0;
@@ -384,6 +398,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void NotifyOneShotStarted(PetActionState state)
     {
+        CancelRoutine();
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
@@ -432,6 +447,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void EnterSleep()
     {
+        CancelRoutine();
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
@@ -500,6 +516,9 @@ public sealed class AutonomousPetBrain
         // 停靠平台同步与跟随（地面阶段）。平台消失时遵循当前停放方式。
         if (IsGrounded() && _perchedId is long id)
             SyncPerch(surfaces, id);
+
+        if (_followUp is { } pending && !CanContinue(pending.Kind, surfaces))
+            CancelRoutine();
 
         if (wasSeatedEdge && !NeedsSeat && _perchedId.HasValue && _phase == PetBehaviorPhase.Idle)
             EnterSit(SeatTransitionMs);
@@ -594,13 +613,83 @@ public sealed class AutonomousPetBrain
         return MakeResult(null, false);
     }
 
+    // ---------- 自主短片段 ----------
+
+    // 自主决策最多预留一步。收腿或散步回正期间只保留意图，站稳后才开始计时。
+    private enum Routine { AfterStudy, SleepyYawn, AfterWalk }
+    private readonly record struct FollowUp(Routine Kind, double Sample);
+    private FollowUp? _followUp;
+    private const double RoutinePauseMs = 500;
+    private const double AutoEmoteTimeoutMs = 3200;
+    private static readonly DailyGesture[] StudyFinishes = [DailyGesture.BodyStretch, DailyGesture.CuffTidy];
+    private static readonly DailyGesture[] WalkFinishes = [DailyGesture.TailSway, DailyGesture.WingFlick, DailyGesture.HeadTilt];
+
+    private bool CanYawn => _yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true;
+
+    // 只有自主选中且成功开始的动作才会走到这里。点播、后续动作本身都不再接龙。
+    private FollowUp? PlanFollowUp(PetActionState first, double fraction, List<PerchSurface> surfaces)
+    {
+        (Routine kind, double chance) = first switch
+        {
+            PetActionState.ReadBook or PetActionState.Coding => (Routine.AfterStudy, .30),
+            PetActionState.Idle when _lastDaily is DailyGesture.DrowsyNod or DailyGesture.EyeRub
+                => (Routine.SleepyYawn, .40),
+            PetActionState.RunRight => (Routine.AfterWalk, .18), // 两个方向共用一个散步名额。
+            _ => (default, 0)
+        };
+        return fraction < chance && CanContinue(kind, surfaces) ? new(kind, fraction / chance) : null;
+    }
+
+    // 选中首动作时和等待期间都要满足条件，哪怕只失效一帧也不恢复。
+    private bool CanContinue(Routine kind, List<PerchSurface> surfaces)
+    {
+        bool hasFooting = _perchedId.HasValue || (_parked && _parkingMode == ParkingMode.StandInPlace);
+        if (!hasFooting || _lastMode != CompanionMode.Lively || !DailyGesturesEnabled ||
+            NeedsSeat || _availableAnimations?.Contains(PetActionState.Idle) != true)
+            return false;
+        return kind switch
+        {
+            Routine.AfterStudy => true,
+            Routine.SleepyYawn => Personality.Mood == CompanionMood.Sleepy && CanYawn,
+            Routine.AfterWalk => _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
+                FindById(surfaces, id) is { } s && (s.Kind == SurfaceKind.TaskbarFloor || s.Width >= _width),
+            _ => false
+        };
+    }
+
+    private void CancelRoutine()
+    {
+        if (_followUp == null) return;
+        _followUp = null;
+        // 已进入两步间的短暂停顿时，撤销后不能把剩余的几百毫秒当作活动间隔。
+        if (_phase == PetBehaviorPhase.Idle) _decisionMs = RollIdleInterval();
+    }
+
     // ---------- 各阶段推进 ----------
 
     private void StepIdle(double dtMs, List<PerchSurface> surfaces)
     {
+        if (_followUp != null && _seatProgress > 0) return;
         _decisionMs -= dtMs;
         if (_decisionMs > 0.0)
             return;
+
+        if (_followUp is { } next)
+        {
+            _followUp = null;
+            if (next.Kind == Routine.SleepyYawn)
+            {
+                // 和单发哈欠共用冷却和完成回调，绝不走哄睡流程。
+                _lastChoice = PetActionState.Yawn;
+                EnterEmote(PetActionState.Yawn, AutoEmoteTimeoutMs);
+            }
+            else
+            {
+                var finishes = next.Kind == Routine.AfterWalk ? WalkFinishes : StudyFinishes;
+                StartDaily(PickDaily(finishes, next.Sample));
+            }
+            return;
+        }
 
         // 空中延续振翅，不抽取站姿动作。松手后的第一次选择也必须等完整个待机间隔。
         if (_parked && _parkingMode == ParkingMode.FreeHover)
@@ -616,13 +705,13 @@ public sealed class AutonomousPetBrain
         var choices = IdleChoices(surfaces);
         while (choices.Count > 0)
         {
-            int index = PickIdleChoice(choices);
+            int index = PickIdleChoice(choices, out double fraction);
             var action = choices[index].Action;
             choices.RemoveAt(index);
             switch (action)
             {
                 case PetActionState.Idle: // 以待机原画为基础的分层小动作。
-                    StartDaily(PickDaily());
+                    StartDaily(PickDaily(DailyChoices, _random.NextDouble()));
                     break;
                 case PetActionState.RunRight: // 走路只占一个名额，方向由目标决定。
                     if (!TryAutoWalk(surfaces)) continue;
@@ -638,10 +727,11 @@ public sealed class AutonomousPetBrain
                     EnterActivity(action);
                     break;
                 default:
-                    EnterEmote(action, 3200);
+                    EnterEmote(action, AutoEmoteTimeoutMs);
                     break;
             }
             _lastChoice = action;
+            _followUp = PlanFollowUp(action, fraction, surfaces);
             return;
         }
         _decisionMs = RollIdleInterval();
@@ -685,7 +775,7 @@ public sealed class AutonomousPetBrain
         if (NeedsSeat) return choices;
         if (CanPlayDaily && Has(PetActionState.Idle))
             choices.Add((PetActionState.Idle, quiet ? 36 : 32));
-        if (_yawnCooldownMs <= 0 && Has(PetActionState.Yawn))
+        if (CanYawn)
             choices.Add((PetActionState.Yawn, Personality.Mood == CompanionMood.Sleepy ? 28 : 12));
         foreach (var gesture in Gestures)
         {
@@ -699,7 +789,7 @@ public sealed class AutonomousPetBrain
     private static bool IsLongAction(PetActionState? action)
         => action is PetActionState.ReadBook or PetActionState.Coding or PetActionState.SitDangle;
 
-    private int PickIdleChoice(List<(PetActionState Action, int Weight)> choices)
+    private int PickIdleChoice(List<(PetActionState Action, int Weight)> choices, out double fraction)
     {
         // 长动作后优先短动作或散步。只有同类可选时仍可继续，手动点播不经过此处。
         bool preferShort = IsLongAction(_lastChoice) && choices.Exists(c => !IsLongAction(c.Action));
@@ -715,9 +805,16 @@ public sealed class AutonomousPetBrain
         double draw = _random.NextDouble() * total;
         for (int i = 0; i < choices.Count; i++)
         {
-            draw -= Weight(choices[i]);
-            if (draw < 0) return i;
+            int weight = Weight(choices[i]);
+            if (draw < weight)
+            {
+                // 复用命中区间内的相对位置安排后续，不改变首动作权重和随机序列。
+                fraction = draw / weight;
+                return i;
+            }
+            draw -= weight;
         }
+        fraction = 1;
         return choices.Count - 1;
     }
 
@@ -939,6 +1036,7 @@ public sealed class AutonomousPetBrain
 
     private void ReleasePerch()
     {
+        CancelRoutine();
         if (_parkingMode == ParkingMode.StandInPlace)
         {
             // 解绑后不再按窗沿计算坐姿偏移。把上帧可见位置变为停放点，保留收腿进度。
@@ -1000,10 +1098,12 @@ public sealed class AutonomousPetBrain
 
     private void EnterIdle()
     {
+        // 屏幕边界变化可能迫使散步提前结束。只给真正到达终点的步态收势。
+        if (_followUp?.Kind == Routine.AfterWalk && WalkRemaining > .5) CancelRoutine();
         _phase = PetBehaviorPhase.Idle;
         _vx = 0.0;
         _vy = 0.0;
-        _decisionMs = RollIdleInterval();
+        _decisionMs = _followUp != null ? RoutinePauseMs : RollIdleInterval();
     }
 
     private void LeaveSeat()
@@ -1153,6 +1253,7 @@ public sealed class AutonomousPetBrain
 
     private void StartFly(PerchSurface target, double targetX)
     {
+        CancelRoutine();
         LeaveSeat();
         _parked = false;
         targetX = ClampCenter(targetX, target);
@@ -1310,6 +1411,7 @@ public sealed class AutonomousPetBrain
     public void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled)
     {
         if (_parkingMode == mode) return;
+        CancelRoutine();
         _parkingMode = mode;
         if (_phase == PetBehaviorPhase.Dragged) return;
 
@@ -1348,7 +1450,7 @@ public sealed class AutonomousPetBrain
     {
         if (_idleSeconds == seconds) return;
         _idleSeconds = seconds;
-        if (_phase == PetBehaviorPhase.Idle)
+        if (_phase == PetBehaviorPhase.Idle && _followUp == null)
             _decisionMs = RollIdleInterval();
     }
 

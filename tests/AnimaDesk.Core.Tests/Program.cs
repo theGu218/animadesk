@@ -38,6 +38,7 @@ public static class Program
         RunPersonalityTests();
         RunCadenceChecks(manifest);
         RunDailyGestureTests();
+        RunMicroRoutineTests(manifest);
         RunSeatBlendTests(manifest);
         RunMovingSeatTests(manifest);
 
@@ -352,6 +353,315 @@ public static class Program
             b.EndDrag(new WorldSnapshot(world.WorkAreas, [floor, new PerchSurface(81, SurfaceKind.WindowTop, 300, 900, 180)]), true);
             Eq(81L, b.Body.PerchedSurfaceId, "只够坐的窗沿");
             True(!b.PlayDaily(DailyGesture.TailPeek), "不能站起");
+        });
+    }
+
+    private static void RunMicroRoutineTests(CharacterManifest manifest)
+    {
+        var world = MakeSingleWorld(out var floor, out var edge);
+        AutonomousPetBrain Ready(PerchSurface surface, params double[] draws)
+        {
+            // 构造、落地、设置频率各抽一次间隔，随后才是自主选择和小动作。
+            var brain = NewBrain(new ScriptedRandom([0, 0, 0, .. draws]));
+            LandOn(brain, surface, world, true, 650, CompanionMode.Lively);
+            brain.DailyGesturesEnabled = true;
+            brain.SetFrequency(ActivityFrequency.VeryEnergetic);
+            return brain;
+        }
+
+        BehaviorStepResult Advance(AutonomousPetBrain b, IReadOnlySet<PetActionState> set, int ms,
+            WorldSnapshot? scene = null, CompanionMode mode = CompanionMode.Lively)
+        {
+            BehaviorStepResult result = default;
+            for (; ms > 0; ms -= 50)
+                result = b.Step(Math.Min(50, ms), scene ?? world, mode, true, false, set);
+            return result;
+        }
+
+        var reading = AnimSet(PetActionState.Idle, PetActionState.ReadBook);
+        AutonomousPetBrain Reading()
+        {
+            var b = Ready(floor);
+            Eq(PetActionState.ReadBook, Advance(b, reading, 3000).RequestedAnimation, "自主读书");
+            return b;
+        }
+
+        Run("短片段：地面读完书和窗沿合上电脑都先站稳，再舒展或理袖口", () =>
+        {
+            foreach (var (surface, study, draw, expected) in new[]
+            {
+                (floor, PetActionState.ReadBook, 0.0, DailyGesture.BodyStretch),
+                // 窗沿晃腿占前 48 份，学习占接下来 20 份。
+                (edge, PetActionState.Coding, .52, DailyGesture.CuffTidy)
+            })
+            {
+                var b = Ready(surface, draw);
+                var set = AnimSet(PetActionState.Idle, study, PetActionState.SitDangle);
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                void Tick()
+                {
+                    player.Advance(50);
+                    var step = b.Step(50, world, CompanionMode.Lively, true, false, set);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                }
+                for (int i = 0; i < 60; i++) Tick();
+                Eq(study, player.CurrentState, "自主开始学习");
+                for (int i = 0; i < 360 && b.Phase == PetBehaviorPhase.Activity; i++) Tick();
+                if (surface == edge)
+                {
+                    Eq(PetBehaviorPhase.Sit, b.Phase, "保留收腿过渡");
+                    for (int i = 0; i < 8 && b.Phase == PetBehaviorPhase.Sit; i++) Tick();
+                }
+                Eq(PetBehaviorPhase.Idle, b.Phase, "已经站稳");
+                for (int i = 0; i < 6; i++) Tick();
+                Eq(PetBehaviorPhase.Idle, b.Phase, "留出短暂停顿");
+                for (int i = 0; i < 18 && b.DailyPose == null; i++) Tick();
+                Eq(expected, b.DailyPose?.Kind, "在下次自主决策前衔接一次");
+                for (int i = 0; i < 80; i++) Tick();
+                Eq(PetBehaviorPhase.Idle, b.Phase, "舒展结束，回到正常待机");
+            }
+        });
+
+        Run("短片段：未抽中学习后续时，原有间隔和下一次小动作的随机顺序不变", () =>
+        {
+            var b = Ready(floor, .25, .5, 0, .75);
+            Eq(PetActionState.ReadBook, Advance(b, reading, 3000).RequestedAnimation, "选中单发阅读");
+            b.NotifyOneShotCompleted();
+            Eq(PetBehaviorPhase.Idle, Advance(b, reading, 1500).Phase, "没有额外动作");
+            Eq(PetBehaviorPhase.Idle, Advance(b, reading, 2999).Phase, "原间隔为 4500ms");
+            Advance(b, reading, 1);
+            Eq(DailyGesture.CuffTidy, b.DailyPose?.Kind, "下一次按原序列抽到理袖口");
+        });
+
+        Run("短片段：学习收尾避开上次小动作，仍保留读书和编程交替", () =>
+        {
+            var b = Ready(floor);
+            var both = AnimSet(PetActionState.Idle, PetActionState.ReadBook, PetActionState.Coding);
+            True(b.PlayDaily(DailyGesture.BodyStretch), "先点播伸懒腰");
+            Advance(b, both, 3650);
+            Eq(PetActionState.Coding, Advance(b, both, 3000).RequestedAnimation, "先编程");
+            b.NotifyOneShotCompleted();
+            Advance(b, both, 1000);
+            Eq(DailyGesture.CuffTidy, b.DailyPose?.Kind, "不重复上一次的伸懒腰");
+            for (int i = 0; i < 65 && b.DailyPose != null; i++) Advance(b, both, 50);
+            Eq(PetActionState.ReadBook, Advance(b, both, 3000).RequestedAnimation, "编程后轮到读书");
+        });
+
+        Run("短片段：学习中摸头、只做回弹或短暂切安静都保留阅读，撤掉后续", () =>
+        {
+            foreach (string interrupt in new[] { "摸头", "仅回弹", "切安静" })
+            {
+                var b = Reading();
+                if (interrupt == "仅回弹") b.Personality.Pat(1000);
+                b.HoldingPose = interrupt == "摸头";
+                var mode = interrupt == "切安静" ? CompanionMode.Quiet : CompanionMode.Lively;
+                Eq(PetBehaviorPhase.Activity, Advance(b, reading, 50, mode: mode).Phase, interrupt);
+                b.HoldingPose = false;
+                Advance(b, reading, 100);
+                b.NotifyOneShotCompleted();
+                Eq(PetBehaviorPhase.Idle, Advance(b, reading, 1500).Phase, $"恢复后不补播 · {interrupt}");
+            }
+        });
+
+        Run("短片段：停顿中拖放、点播、哄睡或切模式，恢复时没有遗留动作", () =>
+        {
+            foreach (string interrupt in new[] { "拖放", "摸头", "点播表情", "点播日常", "点播学习", "手动飞行", "睡醒", "原地", "安静" })
+            {
+                var b = Reading();
+                b.NotifyOneShotCompleted();
+                Eq(PetBehaviorPhase.Idle, Advance(b, reading, 200).Phase, "站立停顿");
+                switch (interrupt)
+                {
+                    case "拖放":
+                        b.BeginDrag(b.Body.Left, b.Body.Top);
+                        b.EndDrag(world, true); // 在两帧之间完成拖放
+                        break;
+                    case "摸头":
+                        b.HoldingPose = true;
+                        b.HoldingPose = false;
+                        break;
+                    case "点播表情":
+                        b.NotifyOneShotStarted(PetActionState.Wave);
+                        Eq(PetActionState.Wave, Advance(b, reading, 50).RequestedAnimation, "手动挥手");
+                        b.NotifyOneShotCompleted();
+                        break;
+                    case "点播日常":
+                        True(b.PlayDaily(DailyGesture.HeadTilt), "可以点播歪头");
+                        Advance(b, reading, 2350);
+                        break;
+                    case "点播学习":
+                        b.NotifyOneShotStarted(PetActionState.ReadBook);
+                        Advance(b, reading, 400);
+                        b.NotifyOneShotCompleted();
+                        break;
+                    case "手动飞行":
+                        LandOn(b, edge, world, true, 650, CompanionMode.Lively);
+                        break;
+                    case "睡醒":
+                        b.EnterSleep();
+                        Eq(PetBehaviorPhase.Sleep, Advance(b, reading, 600).Phase, "遵从手动哄睡");
+                        b.WakeUp();
+                        break;
+                    case "原地":
+                        b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+                        b.SetParkingMode(ParkingMode.FreeHover, world, true);
+                        break;
+                    case "安静":
+                        Advance(b, reading, 50, mode: CompanionMode.Quiet);
+                        break;
+                }
+                Eq(PetBehaviorPhase.Idle, Advance(b, reading, 1500).Phase, $"等待正常活动间隔 · {interrupt}");
+            }
+        });
+
+        var seated = AnimSet(PetActionState.Idle, PetActionState.ReadBook, PetActionState.SitDangle);
+        var low = new WorldSnapshot(world.WorkAreas, [floor, edge with { TopY = 180 }]);
+        Run("短片段：仅够坐的窗沿可以学习，留在低处或中途恢复净空都不跟站姿动作", () =>
+        {
+            foreach (var finish in new[] { low, world })
+            {
+                var b = Ready(edge);
+                Eq(PetActionState.ReadBook, Advance(b, seated, 3000, low).RequestedAnimation, "低窗沿可阅读");
+                Advance(b, seated, 400, finish);
+                b.NotifyOneShotCompleted();
+                for (int i = 0; i < 35; i++)
+                {
+                    var step = Advance(b, seated, 50, finish);
+                    True(b.DailyPose == null && step.Phase is PetBehaviorPhase.Sit or PetBehaviorPhase.Idle, "不追加舒展");
+                    if (finish == low) True(!b.CanPlayDaily && step.RequestedAnimation != PetActionState.Idle, "保持坐姿");
+                }
+            }
+        });
+
+        Run("短片段：原地站立可在宽窗沿舒展，收腿时关窗、缩放解绑或变低则作废", () =>
+        {
+            var closed = new WorldSnapshot(world.WorkAreas, [floor]);
+            foreach (string change in new[] { "无变化", "关窗", "缩放解绑", "变低又恢复" })
+            {
+                var b = Ready(edge);
+                b.SetParkingMode(ParkingMode.StandInPlace, world, true);
+                Eq(PetBehaviorPhase.Activity, Advance(b, reading, 3000).Phase, "原地阅读");
+                Advance(b, seated, 400);
+                b.NotifyOneShotCompleted();
+                Eq(PetBehaviorPhase.Sit, b.Phase, "窗沿收腿");
+                if (change == "缩放解绑")
+                    b.SyncBodyGeometry(b.Body.Left, b.Body.Top, 192, 208, closed, true);
+                var scene = change == "关窗" ? closed : change == "变低又恢复" ? low : world;
+                Advance(b, seated, 400, scene);
+                if (change == "变低又恢复") True(!b.CanPlayDaily, "净空不足只能坐");
+                Advance(b, seated, 1300);
+                if (change == "无变化") Eq(DailyGesture.BodyStretch, b.DailyPose?.Kind, "原地舒展");
+                else Eq(PetBehaviorPhase.Idle, b.Phase, $"不在新位置补播 · {change}");
+            }
+        });
+
+        var sleepy = AnimSet(PetActionState.Idle, PetActionState.Yawn, PetActionState.CurlUp, PetActionState.Sleep);
+        Run("短片段：夜间点头或揉眼后只接一次哈欠，冷却中不再接，也不入睡", () =>
+        {
+            foreach (bool nod in new[] { true, false })
+            {
+                var first = nod ? DailyGesture.DrowsyNod : DailyGesture.EyeRub;
+                var second = nod ? DailyGesture.EyeRub : DailyGesture.DrowsyNod;
+                var b = Ready(floor, 0, nod ? .15 : .95, 0, 0, nod ? .95 : .15);
+                b.Personality.Update(new PetSettings(), 1, 0);
+                Advance(b, sleepy, 3000);
+                Eq(first, b.DailyPose?.Kind, "自主困倦动作");
+                Advance(b, sleepy, (int)DailyPose.DurationMs(first));
+                Eq(PetBehaviorPhase.Idle, b.Phase, "先收势");
+                var yawn = Advance(b, sleepy, 500);
+                Eq(PetActionState.Yawn, yawn.RequestedAnimation, "柔和衔接哈欠");
+                Eq(PetBehaviorPhase.Emote, yawn.Phase, "哈欠是独立表情");
+                b.NotifyOneShotCompleted();
+                Eq(PetBehaviorPhase.Idle, b.Phase, "打完哈欠不蜷尾");
+                Advance(b, sleepy, 3000);
+                Eq(second, b.DailyPose?.Kind, "下次仍可选另一种困倦动作");
+                for (int ms = 3000; ms < 89900; ms += 100)
+                {
+                    var step = b.Step(100, world, CompanionMode.Lively, true, false, sleepy);
+                    True(step.Phase != PetBehaviorPhase.Sleep &&
+                        step.RequestedAnimation is not (PetActionState.Yawn or PetActionState.CurlUp or PetActionState.Sleep),
+                        "冷却期既不重复哈欠也不自行睡下");
+                }
+            }
+        });
+
+        Run("短片段：点头单发、白天、困意消退、哈欠缺图或中途点播均不补哈欠", () =>
+        {
+            var noYawn = AnimSet(PetActionState.Idle);
+            foreach (string reason in new[] { "单发", "白天", "天亮", "缺图", "临时缺图", "手动点头", "改点歪头" })
+            {
+                var b = Ready(floor, reason == "单发" ? .4 : 0, .2);
+                var settings = new PetSettings();
+                b.Personality.Update(settings, reason == "白天" ? 12 : 1, 0);
+                if (reason == "手动点头") True(b.PlayDaily(DailyGesture.DrowsyNod), "点播成功");
+                else Advance(b, reason == "缺图" ? noYawn : sleepy, 3000);
+                Eq(DailyGesture.DrowsyNod, b.DailyPose?.Kind, reason);
+                if (reason == "改点歪头") True(b.PlayDaily(DailyGesture.HeadTilt), "手动接管");
+                if (reason == "天亮") b.Personality.Update(settings, 6, 1000);
+                Advance(b, reason == "临时缺图" ? noYawn : sleepy, 50);
+                b.Personality.Update(settings, 1, 2000);
+                Eq(PetBehaviorPhase.Idle, Advance(b, sleepy, 4200).Phase, $"仍是单发 · {reason}");
+            }
+        });
+
+        var walking = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+        Run("短片段：散步到终点、回正、停稳才有微动作，结束后等完整活动间隔", () =>
+        {
+            foreach (var (surface, recorded, draw, expected) in new[]
+            {
+                (floor, false, .00, DailyGesture.TailSway),
+                (edge, true, .05, DailyGesture.WingFlick),
+                (floor, true, .09, DailyGesture.HeadTilt)
+            })
+            {
+                var b = Ready(surface, draw, 0, .9);
+                b.RecordedWalkEnabled = recorded;
+                Eq(PetBehaviorPhase.Walk, Advance(b, walking, 3000).Phase, "自主散步");
+                bool returning = false;
+                for (int i = 0; i < 200 && b.Phase == PetBehaviorPhase.Walk; i++)
+                {
+                    if (b.WalkRemaining < .01 && b.RecordedWalkFrame != null) returning = true;
+                    Advance(b, walking, 50);
+                }
+                True(!recorded || returning, "录制步态走完回正段");
+                Near(810, b.Body.CenterX, .01, "向右走到目标");
+                Eq(PetBehaviorPhase.Idle, Advance(b, walking, 450).Phase, "先站稳");
+                Advance(b, walking, 50);
+                Eq(expected, b.DailyPose?.Kind, "跟随步态的小动作");
+                Advance(b, walking, (int)DailyPose.DurationMs(expected));
+                Eq(PetBehaviorPhase.Idle, Advance(b, walking, 2999).Phase, "结束后等满间隔");
+                Near(810, b.Body.CenterX, .01, "收势不移位");
+                Eq(PetBehaviorPhase.Walk, Advance(b, walking, 1).Phase, "到点按去重规则正常选择");
+            }
+        });
+
+        Run("短片段：散步单发、窄窗沿、停步后变窄或中途切安静都不追加动作", () =>
+        {
+            var narrow = new WorldSnapshot(world.WorkAreas, [floor, edge with { Right = 580 }]);
+            foreach (string reason in new[] { "窄窗沿", "临时变窄", "安静", "单发" })
+            {
+                var b = Ready(edge, reason == "单发" ? .3 : 0);
+                var scene = reason == "窄窗沿" ? narrow : world;
+                if (scene == narrow) b.SyncBodyGeometry(490 - 96, b.Body.Top, 192, 208, scene, true);
+                Eq(PetBehaviorPhase.Walk, Advance(b, walking, 3000, scene).Phase, "先有合法散步");
+                if (reason == "安静") Advance(b, walking, 50, mode: CompanionMode.Quiet);
+                for (int i = 0; i < 100 && b.Phase == PetBehaviorPhase.Walk; i++) Advance(b, walking, 50, scene);
+                Eq(PetBehaviorPhase.Idle, b.Phase, "停稳");
+                if (reason == "临时变窄") Advance(b, walking, 50, narrow);
+                Eq(edge.SurfaceId, b.Body.PerchedSurfaceId, "仍在原窗沿");
+                Eq(PetBehaviorPhase.Idle, Advance(b, walking, 800).Phase, reason);
+            }
+        });
+
+        Run("短片段：地面缩短迫使提前停步，不当作走到目标", () =>
+        {
+            var b = Ready(floor, 0, 0, .9);
+            Eq(PetBehaviorPhase.Walk, Advance(b, walking, 3000).Phase, "开始向右散步");
+            var limited = new WorldSnapshot(world.WorkAreas, [floor with { Right = 710 }]);
+            Advance(b, walking, 1500, limited);
+            Near(710, b.Body.CenterX, .01, "在原目标之前停步");
+            Eq(PetBehaviorPhase.Idle, b.Phase, "被迫中止不追加动作");
         });
     }
 
