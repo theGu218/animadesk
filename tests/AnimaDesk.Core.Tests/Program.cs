@@ -1392,8 +1392,8 @@ public static partial class Program
         var gaze = new GazeTracker(manifest.LookDirections, manifest.NeutralFrame.ToCoord());
         var oneShotLimits = manifest.Animations.Where(pair => !pair.Value.Loop)
             .ToDictionary(pair => pair.Key, pair => pair.Value.Frames.Sum(f => f.DurationMs));
-        // 叫醒时还可能倒放 96 格蜷尾，长于清单中从熟睡叫醒的 1500ms。
-        oneShotLimits[PetActionState.Wake] = 2000;
+        // 叫醒时还可能倒放 96 格蜷尾（原速 40ms/格，最长 3840ms），长于清单中从熟睡叫醒的 1500ms。
+        oneShotLimits[PetActionState.Wake] = 4000;
 
         int added = 0, closed = 0, moved = 0, narrow = 0, low = 0, jumps = 0;
         void ChangeWindow()
@@ -2753,7 +2753,9 @@ public static partial class Program
             {
                 var (steps, turn) = RecordWalkEnd(direction, distance, dt, mood);
                 string label = $"方向 {direction}，路程 {distance}，{dt}ms，{mood}";
-                Eq(32, steps[^1], $"回正前落脚 {label}");
+                // 匀减速停稳后末段不再拖长：33ms 以上粗采样可能跳过末格，60Hz 实际播放仍以循环首格接回正。
+                if (dt <= 16) Eq(32, steps[^1], $"回正前落脚 {label}");
+                else True(steps[^1] >= 32, $"回正前落脚 {label}");
                 Eq(31, turn[0], $"回正从衔接格开始 {label}");
                 if (dt <= 16)
                 {
@@ -4431,8 +4433,8 @@ public static partial class Program
             {
                 var expected = new SpriteFrameRef("animations/curl-v2.png", i / 12, i % 12);
                 Eq(expected, player.CurrentFrameRef, $"逆向第 {i} 格");
-                tick(19);
-                Eq(expected, player.CurrentFrameRef, "保留整格时长");
+                tick(39);
+                Eq(expected, player.CurrentFrameRef, "保留整格 40ms 时长");
                 tick(1);
             }
             True(completed.SequenceEqual([PetActionState.Wake]), "超时前仅回调 Wake");
@@ -4452,8 +4454,11 @@ public static partial class Program
             brain.WakeUp();
             tick(100);
             Eq(pose, player.CurrentFrameRef, "不先推进到熟睡或 Idle");
-            tick(1919);
+            tick(3799);
+            tick(1);
             Eq(new SpriteFrameRef("animations/curl-v2.png", 0, 0), player.CurrentFrameRef, "最后站姿");
+            tick(39);
+            Eq(new SpriteFrameRef("animations/curl-v2.png", 0, 0), player.CurrentFrameRef, "最后站姿保留整格时长");
             tick(1);
             True(completed.SequenceEqual([PetActionState.Wake]), "不补发 CurlUp，不触发安全超时");
             Eq(PetActionState.Wave, player.CurrentState, "续接挥手");
@@ -4577,8 +4582,8 @@ public static partial class Program
             player.Advance(4799);
             player.Play(PetActionState.Wake);
             Eq(new SpriteFrameRef("long.png", 19, 7), player.CurrentFrameRef, "从最后一格起身");
-            player.Advance(2099);
-            True(completed.SequenceEqual([PetActionState.Wake]), "预留一次 100ms 的行为步长");
+            player.Advance(4099);
+            True(completed.SequenceEqual([PetActionState.Wake]), "更长图集按预算兜底，在超时前完成");
         });
 
         (AutonomousPetBrain Brain, SpriteTimelinePlayer Player, Action<int> Tick) StartCurl(bool hasFlight = true)

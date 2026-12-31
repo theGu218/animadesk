@@ -639,7 +639,7 @@ internal static partial class Program
             int yawnMs = available.Contains(PetActionState.Yawn) ? 2500 : 0;
             int start = c switch { 0 => -Math.Min(500, yawnMs), 2 => 3840, _ => 0 };
             int? wakeAt = c switch { 1 => 1940, 2 => 4840, _ => null }; // 第 48 格已显示 20ms 再叫醒。
-            for (int ms = -yawnMs; ms < start + 5000; ms += 10)
+            for (int ms = -yawnMs; ms < start + 5400; ms += 10)
             {
                 if (ms == 0) Check(player.CurrentState == PetActionState.CurlUp, "进入蜷尾");
                 if (ms == 3840 && c != 1) Check(player.CurrentState == PetActionState.Sleep, "蜷尾接熟睡");

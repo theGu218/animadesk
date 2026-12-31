@@ -77,9 +77,9 @@ public sealed class SpriteTimelinePlayer
     private SpriteAnimationSpec ActiveAnimation => _segment ?? _manifest.Animations[CurrentState];
     internal bool OnLastFrame => _frameIndex == ActiveAnimation.Frames.Count - 1;
     internal double FrameProgress => _elapsedInFrame / FrameDurationMs(ActiveAnimation);
-    // 96 格按每格 20ms 倒放，较长的角色动画也要在安全超时前收完。
+    // 叫醒倒放保持蜷尾原速 40ms/格，不因 96 格较长而快放；超时预算只作上限兜底。
     private double FrameDurationMs(SpriteAnimationSpec anim) => CurrentState == PetActionState.Wake && _segment != null
-        ? Math.Min(20, AutonomousPetBrain.WakePlaybackBudgetMs / anim.Frames.Count)
+        ? Math.Min(40, AutonomousPetBrain.WakePlaybackBudgetMs / anim.Frames.Count)
         : anim.Frames[_frameIndex].DurationMs;
 
     internal const double PatDurationMs = 1950;

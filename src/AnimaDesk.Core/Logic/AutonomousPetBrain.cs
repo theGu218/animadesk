@@ -16,7 +16,7 @@ public sealed class AutonomousPetBrain
     public const double FootRatio = 0.965;
 
     private const double MaxStepMs = 100.0;        // 单帧最大步长，防卡顿穿模
-    private const int WakeTimeoutMs = 2200;
+    private const int WakeTimeoutMs = 4200; // 跨图集倒放最多 96 格蜷尾原速 40ms/格 = 3840ms，留出两拍余量
     // 发出 Wake 请求的那一拍已扣时，播放器从下一拍才推进。再留一拍余量。
     internal const double WakePlaybackBudgetMs = WakeTimeoutMs - 2 * MaxStepMs;
     private const double Gravity = 1350.0;         // 重力加速度 px/s²
@@ -32,10 +32,9 @@ public sealed class AutonomousPetBrain
     private const double FallCrossTolerance = 14.0;// 下落穿越平台顶面的上一帧容差
     private const double MinFlyDistance = 220.0;   // 主动飞行落点的最小距离
     private const double FlySpeed = 420.0;         // 飞行平均速度（用于估算时长）
-    private const double WalkAccelMs = 200.0;      // 起步柔和加速时长（35% 速升到 100% 速）
-    private const double WalkDecelMs = 180.0;      // 距目标最后柔和减速时长
-    private const double WalkStartSpeedRatio = 0.35; // 起步初始速度比例
-    private const double WalkMinSpeedRatio = 0.12;   // 减速末段最低速度比例（保证能走到目标）
+    private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
+    private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
+    private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
     private static readonly PetActionState[] Gestures =
         { PetActionState.Think, PetActionState.Review, PetActionState.WaitConfirm, PetActionState.Jump, PetActionState.Wave };
 
@@ -978,7 +977,10 @@ public sealed class AutonomousPetBrain
             SmoothStep(Math.Clamp((_walkMs - _resumeAtMs) / WalkAccelMs, 0, 1));
         if (_stopRemaining >= remaining) _stopRemaining = null; // 平台移动越过停留处
         double leg = Math.Max(0, remaining - (_stopRemaining ?? 0));
-        double decel = Math.Clamp(leg / (_cruiseSpeed * WalkDecelMs / 1000), WalkMinSpeedRatio, 1);
+        // 距目标最后一段匀减速到停：速度按剩余路程开方收束（v ∝ √leg），
+        // 代替旧的指数衰减——后者末段拖出数帧慢动作、最后一格最长停到约 180ms。
+        double stopDist = _cruiseSpeed * WalkDecelMs / 2000.0;
+        double decel = leg >= stopDist ? 1.0 : Math.Sqrt(Math.Max(0.0, leg / stopDist));
         double speed = _cruiseSpeed * accel * decel;
         double move = Math.Min(speed * dt, leg) * _walkDir;
         _walkDistance += Math.Abs(move);
@@ -1113,7 +1115,7 @@ public sealed class AutonomousPetBrain
     {
         _flyMs += dtMs;
         double t = Math.Clamp(_flyMs / _flyDuration, 0.0, 1.0);
-        double e = SmoothStep(t);
+        double e = FlyEase(t);
 
         // 越接近着陆，目标的移动越会直接反映到这一帧。拒绝由改点造成的半身以上突跳。
         // 附近飞行以指定高度为终点，不跟随底部地面或恰巧经过的窗口。
@@ -1696,6 +1698,25 @@ public sealed class AutonomousPetBrain
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
     private static double SmoothStep(double t) => t * t * (3.0 - 2.0 * t);
+
+    // 飞行位移曲线：前 14% 短促发力加速，中段匀速滑翔，最后 28% 柔和减速到停。
+    // 速度连续（起点、终点为 0），巡航速度约为平均速度的 1.27 倍；
+    // 旧的全段 smoothstep 中段峰值达平均速度 1.5 倍，起步却慢，不像「展翼后滑翔」。
+    private static double FlyEase(double t)
+    {
+        const double Accel = 0.14, Decel = 0.28;
+        const double Cruise = 1.0 / (1.0 - Accel / 2.0 - Decel / 2.0);
+        t = Math.Clamp(t, 0.0, 1.0);
+        if (t < Accel)
+        {
+            double u = t / Accel;
+            return Cruise * Accel * (u * u * u - u * u * u * u / 2.0);
+        }
+        if (t <= 1.0 - Decel)
+            return Cruise * (Accel / 2.0 + (t - Accel));
+        double w = (1.0 - t) / Decel;
+        return 1.0 - Cruise * Decel * (w * w * w - w * w * w * w / 2.0);
+    }
 
     private static double Sanitize(double v, double fallback)
         => double.IsNaN(v) || double.IsInfinity(v) ? fallback : v;

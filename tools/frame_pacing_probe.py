@@ -16,7 +16,7 @@ MANIFEST = ROOT / "characters" / "gpt-dragon" / "character.json"
 # 与 AutonomousPetBrain / SpriteTimelinePlayer 保持一致的常量
 WALK_TURN_MS = 600.0          # 32 格原地转身
 WALK_STEP_MS = {"活泼": 390.0, "适中": 495.0, "慵懒": 610.0}  # 每步 16 格
-WAKE_REVERSE_MS = 20.0        # 96 格倒放被 WakePlaybackBudgetMs 压到 20ms/格
+WAKE_REVERSE_MS = 40.0        # 叫醒倒放恢复蜷尾原速 40ms/格（不再被压到 20ms）
 
 
 def walk_return_durations():
