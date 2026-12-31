@@ -68,6 +68,12 @@ public static partial class Program
                 times.Add(minute);
                 sim.Advance(8_000);
                 Eq(PetActionState.Sleep, sim.Player.CurrentState, "蜷尾后熟睡");
+                if (seed == 1)
+                {
+                    sim.Brain.RecallTo(new ScreenRect(1200, 770, 1422, 1010), world);
+                    sim.Tick();
+                    Eq(PetActionState.Sleep, sim.Player.CurrentState, "唤回主屏不重播入睡动作");
+                }
                 sim.Brain.UpdateClock(sim.Settings, start.AddMinutes(421), 421 * 60_000);
                 Eq(PetBehaviorPhase.Sleep, sim.Tick().Phase, "06:59 继续睡");
                 sim.Brain.UpdateClock(sim.Settings, start.AddMinutes(422), 422 * 60_000);
@@ -93,7 +99,10 @@ public static partial class Program
                 void Clock(int ms) => sim.Brain.UpdateClock(sim.Settings, night.AddMilliseconds(ms), ms);
                 Clock(0);
                 for (int i = 0; i < 890; i++)
+                {
+                    Clock(i * 100);
                     True(sim.Tick(100).Phase != PetBehaviorPhase.Sleep, "刚启动不要睡着");
+                }
                 Clock(90_000);
                 for (int i = 0; i < 350 && sim.Brain.Phase != PetBehaviorPhase.Sleep; i++) sim.Tick(100);
                 Eq(PetBehaviorPhase.Sleep, sim.Brain.Phase, "深夜空闲后入睡");
@@ -113,6 +122,38 @@ public static partial class Program
                 Clock(1_031_000);
                 sim.Advance(35_000);
                 Eq(PetBehaviorPhase.Sleep, sim.Brain.Phase, "陪伴一段时间后可以再睡");
+            }
+        });
+
+        Run("作息：手动带她飞出去后先陪伴，要睡时能回家，安静和禁飞时原地睡", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var night = new DateTime(2027, 1, 1, 3, 0, 0);
+            foreach (var (mode, fly) in new[] { (CompanionMode.Lively, true), (CompanionMode.Quiet, true), (CompanionMode.Lively, false) })
+            {
+                var sim = new PetSimulation(manifest, world, floor);
+                sim.Settings.Choice = ParkingChoice.Nearby;
+                sim.Settings.ActiveFlightPreference = fly;
+                sim.Settings.Frequency = ActivityFrequency.VeryEnergetic;
+                sim.Brain.BeginDrag(1600, 40);
+                sim.Brain.RestoreParking(sim.Settings, world, manifest.Animations.Keys.ToHashSet());
+                sim.Brain.UpdateClock(sim.Settings, night, 0);
+                sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(2), 120_000);
+                True(sim.Brain.TryNearbyFlight(), "点飞行可以起飞");
+                sim.Advance(4000);
+                double away = sim.Brain.Body.Top;
+                True(away > 90, "已离开常驻高度");
+                sim.Advance(20_000);
+                True(sim.Brain.Phase != PetBehaviorPhase.Sleep, "刚点过飞行不应立刻睡觉");
+                sim.Settings.Mode = mode;
+                sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(4), 240_000);
+                sim.Advance(60_000);
+                Eq(PetBehaviorPhase.Sleep, sim.Brain.Phase, "深夜最终入睡");
+                double expected = mode == CompanionMode.Lively && fly ? 40 : away;
+                True(Math.Abs(sim.Brain.Body.Top - expected) < 1, "睡前返程尊重安静和飞行开关");
+                sim.Settings.NightSleepEnabled = false;
+                sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(5), 300_000);
+                Eq(PetActionState.Wake, sim.Tick().RequestedAnimation, "关闭自动入睡后自然醒");
             }
         });
 

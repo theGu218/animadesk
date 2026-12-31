@@ -343,6 +343,16 @@ public sealed class AutonomousPetBrain
         }
     }
 
+    internal void RecallTo(ScreenRect rect, WorldSnapshot world)
+    {
+        bool sleeping = _phase == PetBehaviorPhase.Sleep;
+        BeginDrag(rect.Left, rect.Top);
+        SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, world, false);
+        EndDrag(world, false);
+        // 唤回只改变位置，保留入睡进度和自动醒来的时间。
+        if (sleeping) _phase = PetBehaviorPhase.Sleep;
+    }
+
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
@@ -501,7 +511,7 @@ public sealed class AutonomousPetBrain
         if (_phase != PetBehaviorPhase.Dragged && double.IsFinite(targetCenterX) && ValidSurface(targetSurface))
         {
             _rhythm.Interact();
-            if (Nearby != null) TryNearbyFlight();
+            if (Nearby != null) StartNearbyFlight();
             else StartFly(targetSurface, targetCenterX);
         }
     }
@@ -798,7 +808,7 @@ public sealed class AutonomousPetBrain
         {
             if (Math.Abs(_top - home.HomeTop) >= 1)
             {
-                if (choices.Exists(c => c.Action == PetActionState.Fly) && TryNearbyFlight())
+                if (choices.Exists(c => c.Action == PetActionState.Fly) && StartNearbyFlight())
                 {
                     _lastChoice = PetActionState.Fly;
                     return;
@@ -1505,6 +1515,12 @@ public sealed class AutonomousPetBrain
 
     internal bool TryNearbyFlight()
     {
+        _rhythm.Interact();
+        return StartNearbyFlight();
+    }
+
+    private bool StartNearbyFlight()
+    {
         if (Nearby is not { } area || _phase == PetBehaviorPhase.Dragged) return false;
         double x = area.HomeLeft, y = area.HomeTop;
         if (Math.Abs(_top - y) < 1)
@@ -1527,7 +1543,7 @@ public sealed class AutonomousPetBrain
 
     private bool TryAutoFly(List<PerchSurface> surfaces)
     {
-        if (_roamNearby) return TryNearbyFlight();
+        if (_roamNearby) return StartNearbyFlight();
         var candidates = new List<PerchSurface>();
         PerchSurface? below = null;
         foreach (var s in surfaces)

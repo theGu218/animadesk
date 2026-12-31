@@ -1174,7 +1174,6 @@ public partial class MainWindow : Window
     private void RecallToPrimary()
     {
         if (_cleanedUp || _brain is null || _isDragging) return;
-        bool sleeping = _brain.Phase == PetBehaviorPhase.Sleep;
         if (!IsVisible) ToggleVisibility();
 
         ResetIdleEffects();
@@ -1186,10 +1185,7 @@ public partial class MainWindow : Window
         CaptureWorld();
         var rect = ReadPhysicalBounds();
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
-        _brain.BeginDrag(rect.Left, rect.Top);
-        _brain.SyncBodyGeometry(rect.Left, rect.Top, rect.Width, rect.Height, _lastWorld, false);
-        _brain.EndDrag(_lastWorld, false);
-        if (sleeping) _brain.EnterSleep();
+        _brain.RecallTo(rect, _lastWorld);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         SavePosition();
         SyncMenus();

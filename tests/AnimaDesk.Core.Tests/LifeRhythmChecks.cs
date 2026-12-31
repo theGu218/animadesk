@@ -93,7 +93,7 @@ public static partial class Program
                 {
                     var b = new AutonomousPetBrain(2200, seated ? 21 : 80, 317, 343, new Random(seed))
                         { DailyGesturesEnabled = true, RecordedWalkEnabled = true };
-                    b.Personality.Update(settings, 10, 0);
+                    b.UpdateClock(settings, new DateTime(2026, 12, 31, 10, 0, 0), 0);
                     b.RestoreParking(settings, world, clips);
                     var player = new SpriteTimelinePlayer(manifest);
                     player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
