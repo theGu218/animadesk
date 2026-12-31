@@ -10,6 +10,8 @@ internal sealed class NearbyArea
     internal double HomeLeft { get; }
     internal double HomeTop { get; }
     private int _walks;
+    private double _awayMs;
+    internal bool WantsHome => _awayMs >= 90_000;
 
     internal NearbyArea(ScreenRect screen, double left, double top, double width, double height)
     {
@@ -21,6 +23,14 @@ internal sealed class NearbyArea
         double x = Math.Clamp(HomeLeft - dx / 2, screen.Left, Math.Max(screen.Left, screen.Right - width - dx));
         double y = Math.Clamp(HomeTop - dy / 2, screen.Top, Math.Max(screen.Top, screen.Bottom - height - dy));
         Bounds = new(x, y, x + dx, y + dy);
+    }
+
+    internal void Advance(double left, double top, double dtMs)
+    {
+        if (Math.Abs(left - HomeLeft) < .01 && Math.Abs(top - HomeTop) < .01)
+            _awayMs = 0;
+        else
+            _awayMs += dtMs;
     }
 
     internal double WalkTo(double left, Random random)
@@ -35,6 +45,8 @@ internal sealed class NearbyArea
         double target = Math.Clamp(left + distance * direction, Bounds.Left, Bounds.Right);
         if (Math.Abs(target - left) < 80)
             target = Math.Clamp(left - distance * direction, Bounds.Left, Bounds.Right);
+        if (Math.Abs(target - HomeLeft) < 40 && Math.Abs(left - HomeLeft) >= 40)
+            target = HomeLeft;
         if (Math.Abs(target - left) >= 40) _walks++;
         return target;
     }

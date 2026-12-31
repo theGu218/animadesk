@@ -39,7 +39,7 @@ public static class Program
         RunCadenceChecks(manifest);
         RunDailyGestureTests();
         RunMicroRoutineTests(manifest);
-        RunNearbyTests();
+        RunNearbyTests(manifest);
         RunSeatBlendTests(manifest);
         RunMovingSeatTests(manifest);
         RunReliabilityTests(manifest);
@@ -61,7 +61,7 @@ public static class Program
         return 0;
     }
 
-    private static void RunNearbyTests()
+    private static void RunNearbyTests(CharacterManifest manifest)
     {
         var world = new WorldSnapshot([new ScreenRect(0, 0, 1920, 1040)],
             [new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1040)]);
@@ -148,6 +148,41 @@ public static class Program
             b.EnterSleep();
             var safe = b.Step(50, world, CompanionMode.Lively, true, true, clips);
             True(safe.Left >= 0 && safe.Top >= 0 && safe.Phase == PetBehaviorPhase.Sleep, "断屏后留在可见区并保留睡眠");
+        });
+
+        Run("附近活动：完整角色在右上角半小时，有走有飞并能回家", () =>
+        {
+            var screen = new WorldSnapshot([new ScreenRect(0, 0, 2560, 1400)],
+                [new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 2560, 1400),
+                 new PerchSurface(10, SurfaceKind.WindowTop, 1500, 2560, 350)]);
+            var b = new AutonomousPetBrain(2200, 19, 317, 343, new Random(20261231))
+                { DailyGesturesEnabled = true, RecordedWalkEnabled = true };
+            var all = manifest.Animations.Keys.ToHashSet();
+            b.RestoreParking(settings, screen, all);
+            var player = new SpriteTimelinePlayer(manifest);
+            player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+            int walks = 0, flights = 0, returns = 0, study = 0, away = 0, longest = 0;
+            const int dt = 50, total = 30 * 60 * 1000;
+            for (int ms = 0; ms < total; ms += dt)
+            {
+                if (b.ShouldAdvanceTimeline(player.CurrentState)) player.Advance(dt);
+                var before = b.Phase;
+                var step = b.Step(dt, screen, CompanionMode.Lively, true, settings.ActiveFlightPreference, all);
+                if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                True(step.Left >= 1280 && step.Left + 317 <= 2560 && step.Top >= 0 && step.Top + 343 <= 700, "右上区域越界");
+                if (step.Phase != before && step.Phase == PetBehaviorPhase.Walk) walks++;
+                if (step.Phase != before && step.Phase == PetBehaviorPhase.Fly) flights++;
+                if (step.Phase == PetBehaviorPhase.Activity) study += dt;
+                if (Math.Abs(step.Left - 2200) < .01 && Math.Abs(step.Top - 19) < .01)
+                {
+                    if (away > 0) returns++;
+                    away = 0;
+                }
+                else longest = Math.Max(longest, away += dt);
+            }
+            Console.WriteLine($"附近活动 30 分钟模拟：散步 {walks}，飞行 {flights}，回家 {returns}，最长离家 {longest / 1000} 秒，学习占 {study / (double)total:P1}");
+            True(walks > 0 && flights > 0 && returns > 0 && study > 0, "移动、返航与学习均可触发");
+            True(longest <= 120_000, "非常活泼且不受打断时，离家两分钟还没回来");
         });
     }
 

@@ -564,6 +564,9 @@ public sealed class AutonomousPetBrain
             (Nearby == null || !world.WorkAreas.Contains(Nearby.Screen)))
             ResetNearbyArea(world, Nearby?.HomeLeft ?? _left, Nearby?.HomeTop ?? _top);
 
+        if (mode == CompanionMode.Lively && _phase != PetBehaviorPhase.Sleep)
+            Nearby?.Advance(_left, _top, dtMs);
+
         bool wasSeatedEdge = NeedsSeat;
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         UpdateWorldBounds(world, surfaces);
@@ -760,6 +763,24 @@ public sealed class AutonomousPetBrain
 
         // 只从可用动作里选。运动若找不到落点，本轮去掉它再选，不重等一整个间隔。
         var choices = IdleChoices(surfaces);
+        // 离家较久时，在下一个正常决策点优先返程。候选列表仍决定能不能走、能不能飞。
+        if (Nearby is { WantsHome: true } home && _lastMode == CompanionMode.Lively)
+        {
+            if (Math.Abs(_top - home.HomeTop) >= 1)
+            {
+                if (choices.Exists(c => c.Action == PetActionState.Fly) && TryNearbyFlight())
+                {
+                    _lastChoice = PetActionState.Fly;
+                    return;
+                }
+            }
+            else if (Math.Abs(_left - home.HomeLeft) >= 40 && choices.Exists(c => c.Action == PetActionState.RunRight))
+            {
+                StartWalk(home.HomeLeft + _width / 2);
+                _lastChoice = PetActionState.RunRight;
+                return;
+            }
+        }
         while (choices.Count > 0)
         {
             int index = PickIdleChoice(choices, out double fraction);
