@@ -2840,48 +2840,6 @@ public static partial class Program
             True(b.RecordedTurnFrame == null, "结束后不残留转身帧");
         });
 
-        Run("测试入口「向左走」：空闲时原地向左起步，行进中不重复触发", () =>
-        {
-            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
-            var world = MakeSingleWorld(out var floor, out _);
-            var b = new AutonomousPetBrain(100, 100, 230 * .9, 230, new ScriptedRandom())
-                { RecordedWalkEnabled = true, RecordedTurnLeftEnabled = true };
-            LandOn(b, floor, world, true, 900);
-            double before = b.Body.CenterX;
-            True(b.WalkLeftForTest(), "空闲时应能触发测试左走");
-            True(!b.WalkLeftForTest(), "行进中不重复触发");
-            b.Step(16, world, CompanionMode.Lively, true, false, set);
-            Eq(PetBehaviorPhase.Walk, b.Phase, "进入散步");
-            Eq(64, b.RecordedWalkFrame ?? -1, "左向从正面起步");
-            True(b.WalkRemaining > 100, "目标在左侧且有一段距离");
-            True(b.Body.CenterX <= before + .01, "起步方向向左");
-
-            // 附近活动（原地站立 + 附近活动）：此时不在平台上（_perchedId 为空、Nearby 有效），同样要能向左走。
-            var roam = new PetSettings { Parking = ParkingMode.StandInPlace, RoamNearby = true };
-            var n = new AutonomousPetBrain(1710, 16, 192, 208, new Random(31));
-            n.RestoreParking(roam, world, set);
-            for (int i = 0; i < 3000 && !(n.Phase == PetBehaviorPhase.Idle && n.Nearby is not null); i++)
-                n.Step(16, world, CompanionMode.Lively, true, false, set);
-            True(n.Nearby is not null && n.Phase == PetBehaviorPhase.Idle, "进入附近活动空闲");
-            True(n.WalkLeftForTest(), "附近活动空闲时应能触发测试左走");
-            n.Step(16, world, CompanionMode.Lively, true, false, set);
-            Eq(PetBehaviorPhase.Walk, n.Phase, "进入散步");
-            True(n.WalkRemaining > 40, "目标在左侧");
-
-            // 右向测试入口：与左向对称，空闲时向右走。
-            var r = new AutonomousPetBrain(100, 100, 230 * .9, 230, new ScriptedRandom())
-                { RecordedWalkEnabled = true, RecordedTurnRightEnabled = true };
-            LandOn(r, floor, world, true, 900);
-            double rBefore = r.Body.CenterX;
-            True(r.WalkRightForTest(), "空闲时应能触发测试右走");
-            True(!r.WalkRightForTest(), "行进中不重复触发");
-            r.Step(16, world, CompanionMode.Lively, true, false, set);
-            Eq(PetBehaviorPhase.Walk, r.Phase, "进入散步");
-            Eq(0, r.RecordedWalkFrame ?? -1, "右向从正面起步");
-            True(r.WalkRemaining > 100, "目标在右侧且有一段距离");
-            True(r.Body.CenterX >= rBefore - .01, "起步方向向右");
-        });
-
         // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。
         static (List<int> Steps, List<int> Return) RecordWalkEnd(int direction, int distance, int dt, CompanionMood mood)
         {

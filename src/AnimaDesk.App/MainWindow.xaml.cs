@@ -88,8 +88,6 @@ public partial class MainWindow : Window
         ? _slicer.GetFrame(new GridCoord(8, 0)) : null);
     private bool _isPointerDown;
     private bool _isDragging;
-    private bool _pendingWalkLeftTest; // 临时测试项（动作 001 左转收步验收专用）：菜单点了但正忙时等空闲再走，验收完删
-    private bool _pendingWalkRightTest; // 临时测试项（动作 001 右转收步验收专用）：同上，验收完删
     private bool _pointerDownOnHead;
     private WpfPoint _dragStartPhysical;
     private WpfPoint _grabOffsetDip;
@@ -341,26 +339,6 @@ public partial class MainWindow : Window
             _settings.WindowPerchEnabled,
             _settings.ActiveFlightPreference,
             _slicer.AvailableAnimations);
-
-        // 临时测试项（动作 001）：菜单点了但当时正忙，等这一帧回到空闲再触发左走；空闲也走不了就放弃。
-        if (_pendingWalkLeftTest)
-        {
-            if (_brain.WalkLeftForTest())
-            {
-                _pendingWalkLeftTest = false;
-                ResetIdleEffects();
-            }
-            else if (_brain.Phase == PetBehaviorPhase.Idle) _pendingWalkLeftTest = false;
-        }
-        if (_pendingWalkRightTest)
-        {
-            if (_brain.WalkRightForTest())
-            {
-                _pendingWalkRightTest = false;
-                ResetIdleEffects();
-            }
-            else if (_brain.Phase == PetBehaviorPhase.Idle) _pendingWalkRightTest = false;
-        }
 
         if (step.Phase == PetBehaviorPhase.Walk) UpdateSteps(step, deltaMs);
 
@@ -839,34 +817,6 @@ public partial class MainWindow : Window
         AddOptionalAction("认真写代码", PetActionState.Coding);
         _menuFly.Click += (_, _) => FlyElsewhere();
         actionRoot.Items.Add(_menuFly);
-        // 临时测试项（动作 001 左转收步验收专用）：不靠随机，直接向左走几步看收步转身；验收完连同 WalkLeftForTest 一起删。
-        var walkLeftTest = new MenuItem { Header = "向左走（测试）" };
-        walkLeftTest.Click += (_, _) =>
-        {
-            if (_brain is null || _isDragging) return;
-            if (_brain.Phase == PetBehaviorPhase.Sleep)
-            {
-                _brain.WakeUp();
-                SyncMenus();
-            }
-            if (_brain.WalkLeftForTest()) ResetIdleEffects();
-            else if (_brain.Phase != PetBehaviorPhase.Idle) _pendingWalkLeftTest = true; // 正忙就挂起，等空闲再走
-        };
-        actionRoot.Items.Add(walkLeftTest);
-        // 临时测试项（动作 001 右转收步验收专用）：与向左走（测试）对称；验收完连同 WalkRightForTest 一起删。
-        var walkRightTest = new MenuItem { Header = "向右走（测试）" };
-        walkRightTest.Click += (_, _) =>
-        {
-            if (_brain is null || _isDragging) return;
-            if (_brain.Phase == PetBehaviorPhase.Sleep)
-            {
-                _brain.WakeUp();
-                SyncMenus();
-            }
-            if (_brain.WalkRightForTest()) ResetIdleEffects();
-            else if (_brain.Phase != PetBehaviorPhase.Idle) _pendingWalkRightTest = true;
-        };
-        actionRoot.Items.Add(walkRightTest);
         actionRoot.Items.Add(new Separator());
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("预演：新消息提醒动作", DailyGesture.Notice));
         else actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));
