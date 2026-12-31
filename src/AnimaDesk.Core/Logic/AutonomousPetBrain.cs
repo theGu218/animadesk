@@ -195,9 +195,9 @@ public sealed class AutonomousPetBrain
     private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {
         // 先滤去上一次动作，困倦时偏爱慢眨眼和点头。
+        int tiredWeight = 1 + (int)Math.Round(3 * Drowsiness);
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
-            Personality.Mood == CompanionMood.Sleepy &&
-                kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? 4 : 1;
+            kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? tiredWeight : 1;
         int total = 0;
         foreach (var choice in choices) total += Weight(choice);
         int roll = (int)(sample * total);
@@ -207,6 +207,15 @@ public sealed class AutonomousPetBrain
     }
 
     internal CompanionPersonality Personality { get; } = new();
+    private readonly DailyRhythm _rhythm = new();
+    private double Drowsiness => Personality.Mood == CompanionMood.Content ? 0 :
+        _rhythm.Started ? _rhythm.Drowsiness : Personality.Mood == CompanionMood.Sleepy ? 1 : 0;
+
+    internal void UpdateClock(PetSettings settings, DateTime local, long now)
+    {
+        Personality.Update(settings, local.Hour, now);
+        _rhythm.UpdateClock(local);
+    }
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private readonly StudyRhythm _studyRhythm = new();
     private PetActionState? _lastActivity;
@@ -558,6 +567,7 @@ public sealed class AutonomousPetBrain
         double dt = dtMs / 1000.0;
         _yawnCooldownMs = Math.Max(0, _yawnCooldownMs - dtMs);
         _studyRhythm.Advance(_phase, HoldingPose, dtMs, _random);
+        _rhythm.Advance(_phase, dtMs);
         _lastMode = mode;
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
@@ -825,15 +835,16 @@ public sealed class AutonomousPetBrain
         bool quiet = _lastMode == CompanionMode.Quiet;
         bool standing = _parkingMode == ParkingMode.StandInPlace;
         bool Has(PetActionState action) => _availableAnimations?.Contains(action) == true;
+        int TravelWeight(int normal) => (int)Math.Round(normal * (1 - .8 * Drowsiness));
 
         // 旧版调用没有清单，沿用基础走动、拖拽飞行和表情，不推断已安装额外图集。
         bool legacy = _availableAnimations is null;
         if (!quiet)
         {
             if (!NeedsSeat && (!standing || Nearby != null) && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
-                choices.Add((PetActionState.RunRight, 40));
+                choices.Add((PetActionState.RunRight, TravelWeight(40)));
             if (_allowRandomFlight && (legacy || Has(PetActionState.Fly) || Has(PetActionState.DragHover)))
-                choices.Add((PetActionState.Fly, standing ? 10 : 25));
+                choices.Add((PetActionState.Fly, TravelWeight(standing ? 10 : 25)));
             if (!NeedsSeat && Has(PetActionState.SitDangle) && _perchedId is long id &&
                 FindById(surfaces, id)?.Kind == SurfaceKind.WindowTop)
                 choices.Add((PetActionState.SitDangle, 48));
@@ -859,7 +870,7 @@ public sealed class AutonomousPetBrain
         if (CanPlayDaily && Has(PetActionState.Idle))
             choices.Add((PetActionState.Idle, _studyRhythm.Unwinding ? 72 : quiet ? 36 : 32));
         if (CanYawn)
-            choices.Add((PetActionState.Yawn, Personality.Mood == CompanionMood.Sleepy ? 28 : 12));
+            choices.Add((PetActionState.Yawn, 12 + (int)Math.Round(16 * Drowsiness)));
         foreach (var gesture in Gestures)
         {
             if (quiet && gesture is not (PetActionState.Think or PetActionState.Review)) continue;

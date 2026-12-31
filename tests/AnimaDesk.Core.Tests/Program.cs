@@ -38,6 +38,7 @@ public static partial class Program
         RunPersonalityTests();
         RunCadenceChecks(manifest);
         RunLifeRhythmChecks(manifest);
+        RunDailyRhythmChecks(manifest);
         RunDailyGestureTests();
         RunMicroRoutineTests(manifest);
         RunNearbyTests(manifest);
@@ -1645,7 +1646,7 @@ public static partial class Program
                         ChangeWindow();
                         sim.World = Snapshot();
                     }
-                    brain.Personality.Update(settings, (20 + now / 3600000) % 24, now);
+                    brain.UpdateClock(settings, new DateTime(2026, 12, 31, 20, 0, 0).AddMilliseconds(now), now);
                 }
                 if (now == nextInput && now < duration - 30000) Interact();
                 if (brain.Phase == PetBehaviorPhase.Dragged) Drag();

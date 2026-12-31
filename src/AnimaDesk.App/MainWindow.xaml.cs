@@ -198,6 +198,7 @@ public partial class MainWindow : Window
                 .Take(5).Sum(f => f.DurationMs) ?? 0;
         }
         _brain.RestoreParking(_settings, _lastWorld, _slicer.AvailableAnimations);
+        _brain.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
         MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
         _stopwatch.Restart();
     }
@@ -208,7 +209,7 @@ public partial class MainWindow : Window
         double clearance = AutonomousPetBrain.RequiredClearance(ReadPhysicalBounds().Height, _slicer.AvailableAnimations);
         _lastWorld = _surfaceProvider.Capture(_selfHwnd, clearance);
         _worldAgeMs = 0;
-        _brain?.Personality.Update(_settings, DateTime.Now.Hour, Environment.TickCount64);
+        _brain?.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
     }
 
     private ScreenRect ReadPhysicalBounds()
