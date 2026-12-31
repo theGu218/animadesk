@@ -86,11 +86,12 @@ internal static partial class Program
             }
             if (name == "Think")
             {
-                // 右手从身侧抬到脸颊下方托住：变化集中在右脸/右袖一侧，脸部本身仍在原画位置附近。
+                // 右手收到下巴正下方托住，左手横到身前腰间，两臂交叠在胸前。变化集中在下巴和胸口一带。
                 var hold = ReadLayer(render(1.2));
                 int Area(int x, int y, int w, int h) => Enumerable.Range(y, h).Sum(row =>
                     Enumerable.Range(row * Width + x, w).Count(i => hold[i] != source[i]));
-                Check(Area(196, 168, 56, 76) > 300, "右手应托到脸颊旁");
+                Check(Area(168, 192, 68, 56) > 300, "右手应托到下巴下方");
+                Check(Area(140, 248, 84, 62) > 300, "左臂应横到身前托住");
             }
             if (name == "Review")
             {
