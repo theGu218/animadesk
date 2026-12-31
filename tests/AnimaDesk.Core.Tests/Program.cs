@@ -2770,7 +2770,7 @@ public static partial class Program
             }
         });
 
-        Run("左向收步启用真实转身图集时走完 128 格节奏表，2.43 秒回到待机", () =>
+        Run("左向收步启用真实转身图集时走完 128 格节奏表，匀速 20ms 共 2.56 秒回到待机", () =>
         {
             var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
             var world = MakeSingleWorld(out var floor, out _);
@@ -2798,8 +2798,8 @@ public static partial class Program
             Eq(0, cells[0], "从停步姿势开始");
             Eq(127, cells[^1], "走到出场桥接末格");
             True(cells.Select((c, i) => c == i).All(ok => ok), "逐格递增不跳格");
-            True(Math.Abs(elapsed - startMs - 2430) <= 10,
-                $"转身段总时长应按节奏表 2430ms（实测 {elapsed - startMs}ms）");
+            True(Math.Abs(elapsed - startMs - 2560) <= 10,
+                $"转身段总时长应按匀速 20ms 共 2560ms（实测 {elapsed - startMs}ms）");
             Eq(PetBehaviorPhase.Idle, b.Phase, "结束后回到待机");
             True(b.RecordedTurnLeftFrame == null, "结束后不残留转身帧");
         });

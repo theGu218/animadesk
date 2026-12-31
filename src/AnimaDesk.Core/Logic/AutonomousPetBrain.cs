@@ -84,18 +84,11 @@ public sealed class AutonomousPetBrain
     };
     private static readonly int WalkReturnMs = Enumerable.Range(0, 32).Sum(WalkReturnFrameMs);
     // 新左向回正：turn-left-v1.png 共 128 格（0=停步姿势，与旧 walk 第 95 格逐像素相同；
-    // 1=入场桥接；2..125=真实转身 124 帧；126/127=出场桥接回原画）。按格定时、不抽帧：
-    // 主线（停步→转身→站定）20ms/格匀速（同预览 20ms 档）；视频结尾自带的 21 格静止段
-    // （相邻帧差 < 2）用 12ms/格快速滑过，不在原地空等；停步姿势先稳一拍、出口桥接放慢。
-    private static int TurnLeftReturnFrameMs(int cell) => cell switch
-    {
-        0 => 40,
-        <= 103 => 20,
-        <= 125 => 12,
-        _ => 33
-    };
+    // 1=入场桥接；2..125=真实转身 124 帧；126/127=出场桥接回原画）。匀速 20ms/格、不抽帧，
+    // 128 格 ≈ 2.56 秒（与预览 20ms 档一致；按用户要求改成纯匀速 20ms 看效果）。
     private const int TurnLeftReturnCells = 128;
-    private static readonly int TurnLeftReturnMs = Enumerable.Range(0, TurnLeftReturnCells).Sum(TurnLeftReturnFrameMs);
+    private const int TurnLeftReturnFrameMs = 20;
+    private static readonly int TurnLeftReturnMs = TurnLeftReturnCells * TurnLeftReturnFrameMs;
     private double _stepLength, _walkDistance;
     private double? _returnMs;
     internal int? RecordedWalkFrame
@@ -123,7 +116,7 @@ public sealed class AutonomousPetBrain
             return start + 32 + phase;
         }
     }
-    // 左向回正进行中的新图集帧号（0..127）。按 TurnLeftReturnFrameMs 逐格累计定时；
+    // 左向回正进行中的新图集帧号（0..127）。匀速 20ms/格正向播放；
     // 旧融合序列仍由 RecordedWalkFrame 提供，作为 turn-left 图集缺失或加载失败时的回退。
     internal int? RecordedTurnLeftFrame
     {
@@ -131,13 +124,7 @@ public sealed class AutonomousPetBrain
         {
             if (!RecordedTurnLeftEnabled || _phase != PetBehaviorPhase.Walk || _stepLength <= 0) return null;
             if (_returnMs is not double back || _walkDir >= 0) return null;
-            double acc = 0;
-            for (int cell = 0; cell < TurnLeftReturnCells; cell++)
-            {
-                acc += TurnLeftReturnFrameMs(cell);
-                if (back < acc) return cell;
-            }
-            return TurnLeftReturnCells - 1;
+            return Math.Min(TurnLeftReturnCells - 1, (int)(back / TurnLeftReturnFrameMs));
         }
     }
     // 正面转身权重。侧身走动和离开散步阶段时返回空，避免抢占拖拽等操作。
