@@ -2,15 +2,16 @@
 
 前置：in/<tag>/raw 下已有 decode.py 导出的 240 张 1280x720 PNG；
 且已用 pack_gestures.extract 生成 in/<tag>/rgba 下 384x416 透明帧（extract 内部 crop 292..988、缩到 384x396、下移 27）。
-两段视频的人物比例、鞋底与眼位本就贴近原画（身高 347 vs 346px），不再做形变；
-首尾各 5 帧用 bridge 把原画站姿与视频站姿融接（羽化期间源帧固定为站姿帧，动作从融接完成后才开始）。
+两段视频的人物身高、鞋底与眼位贴近原画（347 vs 346px、y=400），但轮廓偏瘦约一成，
+用 prepare() 做一次横向非均匀撑开；首尾各 5 帧用 bridge 把原画站姿与视频站姿融接
+（羽化期间源帧固定为站姿帧，动作从融接完成后才开始）。
 """
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from flight_pose import smooth
+from flight_pose import X, Y, pixels, rgba, sample, smooth
 from pack_gestures import bridge, save
 
 ROOT = Path(__file__).resolve().parents[2] / 'characters/gpt-dragon'
@@ -27,6 +28,20 @@ def pose(directory, n):
         return im.convert('RGBA').copy()
 
 
+def prepare(image):
+    """按原画体型把视频人物撑回原大小。
+
+    两段视频里的人物身高与鞋底都和原画一致（347 vs 346px、y=400），但整体偏瘦：
+    头宽 172 vs 原画 191、裙宽 251 vs 265、轮廓面积小 11%。这里只做横向非均匀撑开
+    （头部/肩发区域 +20%，下摆 +11%，腰身基本不动），以 x=191 为中心，纵向不变。
+    """
+    src = pixels(image)
+    head = smooth((185 - Y) / 70)       # y<=115 满，y>=185 零
+    skirt = smooth((Y - 250) / 60)      # y>=310 满
+    spread = 1 + .20 * head + .11 * skirt
+    return rgba(sample(src, 191 + (X - 191) / spread, Y))
+
+
 def build(directory, idle, marks, timing, count, name, columns=8, feather=5):
     images = []
     for i in range(count):
@@ -37,7 +52,7 @@ def build(directory, idle, marks, timing, count, name, columns=8, feather=5):
             n = marks[-1]
         else:
             n = int(round(np.interp(i, timing, marks)))
-        p = pose(directory, n)
+        p = prepare(pose(directory, n))
         images.append(bridge(idle, p, t) if t < 1 else p)
     save(images, columns, name)
 
