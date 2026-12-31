@@ -168,6 +168,8 @@
                         <CheckBox x:Name="Perch" Content="允许停在窗口上沿"/>
                         <CheckBox x:Name="Flight"/>
                         <TextBlock x:Name="FlightHint" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+                        <CheckBox x:Name="NightSleep" Content="夜间自动入睡" Margin="0,6,0,0"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="凌晨 1～2 点起，空闲时会睡下，早上 7 点醒来。手动哄睡后需亲自叫醒。"/>
                     </StackPanel>
                     <StackPanel x:Name="General" Visibility="Collapsed">
                         <DockPanel>

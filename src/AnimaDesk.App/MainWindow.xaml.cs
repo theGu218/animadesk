@@ -988,6 +988,13 @@ public partial class MainWindow : Window
         panel.Nearby.Click += (_, _) => SetParkingMode(ParkingChoice.Nearby);
         panel.Perch.Click += (_, _) => SetWindowPerch(panel.Perch.IsChecked == true);
         panel.Flight.Click += (_, _) => SetRandomFlight(panel.Flight.IsChecked == true);
+        panel.NightSleep.Click += (_, _) =>
+        {
+            _settings.NightSleepEnabled = panel.NightSleep.IsChecked == true;
+            _brain?.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
+            SaveSettingsSafe();
+            SyncMenus();
+        };
         panel.Gaze.Click += (_, _) => SetGazeFollow(panel.Gaze.IsChecked == true);
         panel.Through.Click += (_, _) => SetClickThrough(panel.Through.IsChecked == true);
         panel.Bubbles.Click += (_, _) =>
@@ -1038,6 +1045,8 @@ public partial class MainWindow : Window
             _settings.AllowRandomFlight = defaults.AllowRandomFlight;
             _settings.AllowStandingFlight = defaults.AllowStandingFlight;
             _settings.AllowNearbyFlight = defaults.AllowNearbyFlight;
+            _settings.NightSleepEnabled = defaults.NightSleepEnabled;
+            _brain?.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
             _settings.WindowPerchEnabled = defaults.WindowPerchEnabled;
             if (_settings.Choice != defaults.Choice)
             {

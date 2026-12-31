@@ -928,6 +928,19 @@ internal static partial class Program
                 control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             }
             Preview(panel, "behavior");
+            Check(panel.FindName("NightSleep") is CheckBox { IsChecked: true }, "行为偏好缺少默认开启的夜间作息");
+            bool NightSleepSaved()
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(store.FilePath));
+                return json.RootElement.GetProperty("NightSleepEnabled").GetBoolean();
+            }
+            Click("NightSleep");
+            Check(!NightSleepSaved(), "关闭夜间作息应即时保存");
+            panel.Close();
+            open.PerformClick();
+            Flush();
+            panel = app.Windows.OfType<Window>().Single(w => w != pet);
+            Check(!Find<CheckBox>("NightSleep").IsChecked.GetValueOrDefault(), "重开保留夜间偏好");
             var parking = context.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "停放模式");
             var near = parking.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header.ToString() == "附近活动");
             Check(near != null, "附近活动缺少右键入口");
@@ -965,6 +978,8 @@ internal static partial class Program
             Check(trayNear.Checked && near.IsChecked && !store.Load().ActiveFlightPreference, "面板切回附近活动");
             Click("ResetPage");
             Click("Nearby");
+            Check(NightSleepSaved() && Find<CheckBox>("NightSleep").IsChecked == true, "恢复行为默认值也恢复夜间作息");
+            Console.WriteLine("夜间作息开关、重开面板和恢复默认通过");
             Check(store.Load().ActiveFlightPreference && Find<CheckBox>("Flight").IsChecked == true, "重置恢复附近飞行");
             Console.WriteLine("附近活动三入口、独立飞行偏好、暂停停靠、外出保存和重新启动回家通过");
             Click("Hover");

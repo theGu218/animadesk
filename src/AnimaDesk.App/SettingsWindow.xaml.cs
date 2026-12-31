@@ -104,6 +104,7 @@ internal partial class SettingsWindow : Window
             Perch.Content = nearby ? "允许停在窗口上沿（附近活动时暂停）" : "允许停在窗口上沿";
             Flight.Content = TrayIconService.FlightLabel(s.Choice);
             Flight.IsChecked = s.ActiveFlightPreference;
+            NightSleep.IsChecked = s.NightSleepEnabled;
             Flight.IsEnabled = lively;
             FlightHint.Text = !lively ? "安静陪伴时不会主动走动或起飞。切回活泼自由后，沿用这里的选择。" :
                 nearby ? "她会在约四分之一屏内散步，走累了就回到放下的位置。重新拖放可更换常驻点。" :
