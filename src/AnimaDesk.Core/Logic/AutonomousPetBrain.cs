@@ -191,23 +191,14 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    // 开心跳先只在菜单手动点播，不改变现有自主生活节奏（旧的 5 帧 Jump 已从自动池移除）。
-    private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
-
-    private static DailyGesture[] BuildDailyChoices()
-    {
-        var all = Enum.GetValues<DailyGesture>();
-        var list = new List<DailyGesture>(all.Length);
-        foreach (var kind in all)
-            if (kind != DailyGesture.HappyHop) list.Add(kind);
-        return list.ToArray();
-    }
+    private static readonly DailyGesture[] DailyChoices = Enum.GetValues<DailyGesture>();
 
     private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {
-        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头。
+        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头；开心跳在困倦时不加入候选（困了不蹦跶）。
         int tiredWeight = 1 + (int)Math.Round(3 * Drowsiness);
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
+            kind == DailyGesture.HappyHop && Drowsiness >= .5 ? 0 :
             kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? tiredWeight : 1;
         int total = 0;
         foreach (var choice in choices) total += Weight(choice);

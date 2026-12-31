@@ -401,8 +401,7 @@ public static partial class Program
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
             True(seen.Count >= 12, "应包含新增的四个全身动作");
-            Eq(Enum.GetValues<DailyGesture>().Length - 1, seen.Count, "日常动作均可被选中");
-            True(!seen.Contains(DailyGesture.HappyHop), "开心跳仅手动点播，不改变自主节奏");
+            Eq(Enum.GetValues<DailyGesture>().Length, seen.Count, "动作均可被选中（含开心跳）");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
