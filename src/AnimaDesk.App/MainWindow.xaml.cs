@@ -812,6 +812,19 @@ public partial class MainWindow : Window
         AddOptionalAction("认真写代码", PetActionState.Coding);
         _menuFly.Click += (_, _) => FlyElsewhere();
         actionRoot.Items.Add(_menuFly);
+        // 临时测试项（动作 001 左转收步验收专用）：不靠随机，直接向左走几步看收步转身；验收完连同 WalkLeftForTest 一起删。
+        var walkLeftTest = new MenuItem { Header = "向左走（测试）" };
+        walkLeftTest.Click += (_, _) =>
+        {
+            if (_brain is null || _isDragging) return;
+            if (_brain.Phase == PetBehaviorPhase.Sleep)
+            {
+                _brain.WakeUp();
+                SyncMenus();
+            }
+            if (_brain.WalkLeftForTest()) ResetIdleEffects();
+        };
+        actionRoot.Items.Add(walkLeftTest);
         actionRoot.Items.Add(new Separator());
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("预演：新消息提醒动作", DailyGesture.Notice));
         else actionRoot.Items.Add(MakeActionItem("预演：新消息提醒动作", PetActionState.Notify));

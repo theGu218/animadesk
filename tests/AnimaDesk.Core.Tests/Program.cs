@@ -2804,6 +2804,23 @@ public static partial class Program
             True(b.RecordedTurnLeftFrame == null, "结束后不残留转身帧");
         });
 
+        Run("测试入口「向左走」：空闲时原地向左起步，行进中不重复触发", () =>
+        {
+            var set = AnimSet(PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight);
+            var world = MakeSingleWorld(out var floor, out _);
+            var b = new AutonomousPetBrain(100, 100, 230 * .9, 230, new ScriptedRandom())
+                { RecordedWalkEnabled = true, RecordedTurnLeftEnabled = true };
+            LandOn(b, floor, world, true, 900);
+            double before = b.Body.CenterX;
+            True(b.WalkLeftForTest(), "空闲时应能触发测试左走");
+            True(!b.WalkLeftForTest(), "行进中不重复触发");
+            b.Step(16, world, CompanionMode.Lively, true, false, set);
+            Eq(PetBehaviorPhase.Walk, b.Phase, "进入散步");
+            Eq(64, b.RecordedWalkFrame ?? -1, "左向从正面起步");
+            True(b.WalkRemaining > 100, "目标在左侧且有一段距离");
+            True(b.Body.CenterX <= before + .01, "起步方向向左");
+        });
+
         // 与 motions.gif 同身高，185px 走五步，208px 走六步。格号统一为方向内的 0～63。
         static (List<int> Steps, List<int> Return) RecordWalkEnd(int direction, int distance, int dt, CompanionMood mood)
         {
