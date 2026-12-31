@@ -61,11 +61,11 @@ internal sealed partial class PoseRenderer
                     break;
                 case DailyGesture.Think:
                 {
-                    // 右臂以肩为轴抬到脸侧，手腕往脸颊里折，手臂略收短，让手贴在脸颊下方托住。
+                    // 右臂以肩为轴抬到右脸颊外侧，手腕往脸颊里折，手臂略收短，让手掌从下方托住脸颊。
                     double think = DailyPose.ThinkRaise(t);
-                    right = -(142 * think + 1.8 * DailyPose.ThinkRock(t));
-                    rightWrist = -58 * think;
-                    shorten = .10 * think;
+                    right = -(120 * think + 1.8 * DailyPose.ThinkRock(t));
+                    rightWrist = -38 * think;
+                    shorten = .05 * think;
                     break;
                 }
             }

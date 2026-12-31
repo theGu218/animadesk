@@ -321,15 +321,18 @@ internal sealed partial class PoseRenderer
             }
             case DailyGesture.Think:
             {
-                // 托腮思考：右手抬到脸颊托住，头歪向手心，眼睛往右上方看，停留时轻晃和慢眨，想到似地轻点一下头。
+                // 托腮思考：右手托住右脸颊，头歪向手心并轻轻左右晃，眼睛往右上方想事情，
+                // 停留时慢眨两次；2.2 秒想起什么似地抬眼抬头，放手前再轻点一下头收束。
                 double raise = DailyPose.ThinkRaise(t), env = DailyPose.ThinkEnvelope(t), rock = DailyPose.ThinkRock(t);
-                gaze = .78 * env;
-                turn = .30 * env;
-                tilt = .070 * raise + .013 * rock;
-                nod = -2.0 * raise + 3.2 * DailyPose.ThinkAha(t);
+                double aha = DailyPose.ThinkAha(t);
+                // 眼睛先望向斜上方（画面左上），思忖一会儿再慢慢飘回中间偏右，像在琢磨什么。
+                gaze = (-.85 + .95 * DailyPose.Window(t, 1.42, 1.64, 1.76, 2.00)) * env;
+                turn = .28 * env;
+                tilt = .126 * raise + .021 * rock - .034 * aha;
+                nod = -2.0 * raise + 2.2 * env - 3.0 * aha + 2.4 * DailyPose.Window(t, 2.74, 2.88, 2.92, 3.06);
                 eyes = .9 * (DailyPose.Window(t, 1.06, 1.13, 1.15, 1.23)
-                    + DailyPose.Window(t, 1.92, 1.99, 2.01, 2.09));
-                wing = 2.4 * env + 1.0 * rock;
+                    + DailyPose.Window(t, 1.94, 2.01, 2.03, 2.11));
+                wing = 2.4 * env + 1.0 * rock + 2.6 * aha;
                 bend = .6 * wing;
                 break;
             }
@@ -390,7 +393,8 @@ internal sealed partial class PoseRenderer
 
         Array.Copy(_pose, _texture, _pose.Length);
         Expression(eyes * weight, 3 * gaze * weight,
-            (pose.Kind is DailyGesture.TailPeek or DailyGesture.CuffTidy ? 2 : -.65) * gaze * weight);
+            pose.Kind == DailyGesture.Think ? -1.4 * DailyPose.ThinkEnvelope(t) * weight
+                : (pose.Kind is DailyGesture.TailPeek or DailyGesture.CuffTidy ? 2 : -.65) * gaze * weight);
         DressArms(body);
         Sample(_texture, 0, W, 0, H, false);
         DrawAppendages(wing * weight, bend * weight, TailPose.For(pose), pose.Kind == DailyGesture.WingFlick);
