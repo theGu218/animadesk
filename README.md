@@ -2,7 +2,7 @@
 
 轻量、完全离线运行的 Windows WPF 桌面宠物（`.NET 10` / `C#`，零第三方 NuGet 依赖）。
 
-项目以原创角色 **GPT 小姐** 为默认陪伴伙伴，追求**“认得出她、感觉她有自己的生活节奏，又能安静陪你做事、随时交回控制权”**的桌面陪伴体验。
+默认陪伴角色为基于 AI 拟人形象制作的 **GPT 娘**，追求**“认得出她、感觉她有自己的生活节奏，又能安静陪你做事、随时交回控制权”**的桌面陪伴体验。
 
 ---
 
@@ -24,14 +24,10 @@
 
 ---
 
-## 关于角色图像素材（重要说明）
+## 角色素材说明
 
-> [!NOTE]
-> 本代码仓库**不包含**角色原画与动画图集 PNG 文件（已通过 [.gitignore](.gitignore) 排除 `characters/*/spritesheet.png` 及 `characters/*/animations/*.png`）。
-
-- 仓库仅托管完整的程序源码、离线自动化测试、动画制作脚本、设计文档与角色清单模板 `characters/gpt-dragon/character.json`。
-- 直接运行桌宠时，需要在 `characters/<角色目录>/` 下自行提供清单指定的 `spritesheet.png` 及可选外挂图集（未配置或缺失的外挂动作会自动平滑回退，不会崩溃）。
-- 本仓库根目录下 [LICENSE](LICENSE)（MIT 协议）仅适用于仓库内的源代码、脚本与文档，不涵盖未随仓库分发的私人角色美术资产。
+- 由于整套高清动画图集体积较大，仓库已通过 [.gitignore](.gitignore) 排除 `characters/*/spritesheet.png` 及 `characters/*/animations/*.png`，仅保留程序源码、测试、辅助脚本、设计文档与清单配置 `characters/gpt-dragon/character.json`。
+- 运行桌宠时，需在 `characters/gpt-dragon/` 目录下放置对应的 `spritesheet.png` 及可选外挂动画图集；未放置的可选外挂动作会自动平滑回退，不影响基础运行。
 
 ---
 
@@ -47,7 +43,7 @@ AnimaDesk.sln
 │   ├── AnimaDesk.Core.Tests/         # 独立确定性单元测试与 4×8 小时压测（267 项）
 │   └── AnimaDesk.App.Checks/         # WPF 离屏渲染、睡眠、缓存与真实窗口回归检查
 ├── characters/
-│   └── gpt-dragon/character.json     # 角色动作清单与帧时序配置（图集 PNG 需本地提供）
+│   └── gpt-dragon/character.json     # 角色动作清单与帧时序配置（图集 PNG 需本地放置）
 ├── tools/                            # 图集重构与视频动画处理辅助脚本
 └── docs/                             # 设计文档、自主生活规划与阶段验收记录
 ```
@@ -58,13 +54,13 @@ AnimaDesk.sln
 
 - **运行环境**：Windows 10 / 11，已安装 [.NET 10 SDK](https://dotnet.microsoft.com/)（项目为纯 .NET 10，无第三方 NuGet 依赖）。
 
-### 编译应用
+### 编译与运行
 
 ```powershell
 # 编译 Release 版本
 dotnet build src/AnimaDesk.App/AnimaDesk.App.csproj -c Release
 
-# 或直接运行（需本地已放入角色图集）
+# 或直接运行（需本地已放置角色图集）
 dotnet run --project src/AnimaDesk.App/AnimaDesk.App.csproj -c Release
 ```
 
@@ -72,7 +68,7 @@ dotnet run --project src/AnimaDesk.App/AnimaDesk.App.csproj -c Release
 
 ### 运行自动化测试与检查
 
-> `AnimaDesk.Core.Tests` 和 `AnimaDesk.App.Checks` 均为独立可执行测试程序，请使用 `dotnet run` 执行。
+> `AnimaDesk.Core.Tests` 和 `AnimaDesk.App.Checks` 均为独立可执行程序，请使用 `dotnet run` 执行。
 
 ```powershell
 # 运行全部核心逻辑测试与 32 小时确定性压测（267 项）
@@ -88,7 +84,7 @@ dotnet run --project tests/AnimaDesk.App.Checks/AnimaDesk.App.Checks.csproj -c R
 
 ## 文档导航
 
-- 角色设计理念与动画制作约定：[docs/GPT小姐-设计交接.md](docs/GPT小姐-设计交接.md)
+- 角色设计理念与动画制作约定：[docs/GPT娘-设计交接.md](docs/GPT娘-设计交接.md)
 - 自主生活与附近活动路线图（P1～P7）：[docs/2026-12-31-自主生活与附近活动.md](docs/2026-12-31-自主生活与附近活动.md)
 - 版本演进记录：[CHANGELOG.md](CHANGELOG.md)
 
@@ -96,4 +92,4 @@ dotnet run --project tests/AnimaDesk.App.Checks/AnimaDesk.App.Checks.csproj -c R
 
 ## 开源协议
 
-仓库内全部代码、脚本与文档采用 [MIT License](LICENSE) 开源（`Copyright (c) 2026 theGu218`）。未入库的角色原画与动画图像资产保留所有权利。
+本项目采用 [MIT License](LICENSE) 开源。

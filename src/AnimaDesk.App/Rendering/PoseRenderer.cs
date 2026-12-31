@@ -5,7 +5,7 @@ using AnimaDesk.Core.Models;
 
 namespace AnimaDesk.App.Rendering;
 
-// GPT 小姐原画的关节位置与 tools/render_companion_actions.mjs 中的摸头样片共用 384×416 坐标。
+// GPT 娘原画的关节位置与 tools/render_companion_actions.mjs 中的摸头样片共用 384×416 坐标。
 // 只在回应期间更新。缓存原帧、眼皮与采样缓冲，固定鞋底，手部和道具一起跟随肩膀。
 internal sealed partial class PoseRenderer(BitmapSource? dressReference)
 {

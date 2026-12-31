@@ -279,7 +279,7 @@ internal static partial class Program
                 dc.DrawText(line, new Point(x - line.Width / 2, y));
             }
             dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(245, 245, 253)), null, new Rect(0, 0, 1056, 646));
-            Label("GPT 小姐    /    站姿分层与还原检查", 528, 22, 22);
+            Label("GPT 娘    /    站姿分层与还原检查", 528, 22, 22);
             BitmapSource[] top = [original, LayerImage(body), LayerImage(restored)];
             string[] labels = ["站姿原画", "移开翅膀与尾巴", "重新合成 · 像素完全一致"];
             for (int n = 0; n < 3; n++)

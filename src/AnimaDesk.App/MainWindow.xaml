@@ -1,7 +1,7 @@
 <Window x:Class="AnimaDesk.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AnimaDesk - GPT小姐"
+        Title="AnimaDesk - GPT娘"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"

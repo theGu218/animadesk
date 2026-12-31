@@ -7,7 +7,7 @@ obj/
 .vs/
 .vscode/
 
-# 私人与未确认公开发布授权的角色图像素材（按协作约定不进入代码仓库）
+# 体积较大的角色精灵图与动画视频素材（不进入代码仓库）
 characters/*/spritesheet.png
 characters/*/spritesheet.webp
 characters/*/animations/*.png

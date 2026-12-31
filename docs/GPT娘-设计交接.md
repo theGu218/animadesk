@@ -1,4 +1,4 @@
-# AnimaDesk · GPT 小姐设计交接
+# AnimaDesk · GPT 娘设计交接
 
 项目目录 `D:\Antigravity\animadesk-wpf`。这是一个独立的 Windows 桌宠，核心体验是**让人认得出她，感觉她有自己的生活节奏，又能安心做自己的事**。
 
