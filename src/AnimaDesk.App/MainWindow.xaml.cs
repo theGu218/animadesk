@@ -52,7 +52,7 @@ public partial class MainWindow : Window
     private readonly IdleBlinkController _blinkController = new();
     private readonly MotionFeelEngine _motionFeel = new();
     private readonly TrayIconService _trayService;
-    private readonly DispatcherTimer _tickTimer;
+    private bool _renderingHooked;
     private readonly Stopwatch _stopwatch = new();
     private readonly Random _rng = new();
     private readonly DesktopSurfaceProvider _surfaceProvider = new();
@@ -159,13 +159,6 @@ public partial class MainWindow : Window
         Closed += (_, _) => RequestExit();
         IsVisibleChanged += OnVisibilityChanged;
 
-        // 60Hz 主渲染、微动与行为循环
-        _tickTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        _tickTimer.Tick += OnTick;
-
         RenderFrame(_player.CurrentFrameRef);
     }
 
@@ -240,11 +233,11 @@ public partial class MainWindow : Window
         {
             _worldAgeMs = CaptureIntervalMs;
             _stopwatch.Restart();
-            _tickTimer.Start();
+            HookRendering();
         }
         else
         {
-            _tickTimer.Stop();
+            UnhookRendering();
             _stopwatch.Stop();
             _slicer.TrimIdle(Environment.TickCount64, immediate: true);
             _bubble?.Hide();
@@ -292,6 +285,21 @@ public partial class MainWindow : Window
                 return true;
         }
         return false;
+    }
+
+    // 主渲染、微动与行为循环跟随显示器刷新（vsync），不再用固定 16ms 定时器。
+    private void HookRendering()
+    {
+        if (_renderingHooked) return;
+        _renderingHooked = true;
+        CompositionTarget.Rendering += OnTick;
+    }
+
+    private void UnhookRendering()
+    {
+        if (!_renderingHooked) return;
+        _renderingHooked = false;
+        CompositionTarget.Rendering -= OnTick;
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -1282,7 +1290,7 @@ public partial class MainWindow : Window
 
         try
         {
-            _tickTimer.Stop();
+            UnhookRendering();
             _contextMenu.IsOpen = false;
             if (SpriteImage.IsMouseCaptured)
                 SpriteImage.ReleaseMouseCapture();
