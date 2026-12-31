@@ -1142,10 +1142,11 @@ public partial class MainWindow : Window
         var rect = ReadPhysicalBounds();
         _lastPhysical = new WpfPoint(rect.Left, rect.Top);
         var body = _brain!.Body;
+        bool sleeping = _brain.Phase == PetBehaviorPhase.Sleep;
         _brain.SyncBodyGeometry(body.CenterX - rect.Width / 2, body.FootY - rect.Height * AutonomousPetBrain.FootRatio,
             rect.Width, rect.Height, _lastWorld, _settings.WindowPerchEnabled);
-        if (body.PerchedSurfaceId.HasValue && !_brain.Body.PerchedSurfaceId.HasValue)
-            _brain.EndDrag(_lastWorld, _settings.WindowPerchEnabled);
+        if (sleeping && _brain.Phase != PetBehaviorPhase.Sleep)
+            SyncMenus();
         if (_isDragging)
             UpdateDragPosition(_lastDragCursor);
         else

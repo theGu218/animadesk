@@ -41,6 +41,10 @@ public static class Program
         RunMicroRoutineTests(manifest);
         RunSeatBlendTests(manifest);
         RunMovingSeatTests(manifest);
+        RunReliabilityTests(manifest);
+        RunInterruptionTests(manifest);
+        foreach (int seed in new[] { 20261231, 11, 8675309, 20270101 })
+            Run($"T5 8 小时固定种子双屏动态窗沿与交互压测 {seed}", () => RunEightHourSimulation(manifest, seed));
 
         Console.WriteLine();
         Console.WriteLine($"测试汇总: 通过 {_pass}，失败 {_fail}，共 {_pass + _fail}");
@@ -663,6 +667,885 @@ public static class Program
             Near(710, b.Body.CenterX, .01, "在原目标之前停步");
             Eq(PetBehaviorPhase.Idle, b.Phase, "被迫中止不追加动作");
         });
+    }
+
+    private static void RunReliabilityTests(CharacterManifest manifest)
+    {
+        var world = MakeSingleWorld(out var floor, out var edge);
+        var set = manifest.Animations.Keys.ToHashSet();
+
+        Run("T5 飞行中连地面快照也消失，结束改道且不反复落地失足", () =>
+        {
+            foreach (var empty in new[] { new WorldSnapshot(world.WorkAreas, []), new WorldSnapshot([], []) })
+            {
+                var b = NewBrain(new Random(5));
+                b.ForceFlyTo(edge, 650);
+                b.Step(50, world, CompanionMode.Quiet, true, false, set);
+                for (int ms = 0; ms < 8000; ms += 50)
+                {
+                    var step = b.Step(50, empty, CompanionMode.Quiet, true, false, set);
+                    if (ms >= 4000)
+                        Eq(PetBehaviorPhase.Idle, step.Phase, $"空快照 {ms}ms 应已停稳");
+                }
+                True(b.Body.PerchedSurfaceId == null, "不绑定不存在的平台");
+            }
+        });
+
+        Run("T5 坠落中失去所有平台，不反复绑定虚构地面", () =>
+        {
+            var b = NewBrain(new Random(5));
+            b.BeginDrag(420, 50);
+            b.UpdateDrag(420, 60, 0, 440);
+            b.EndDrag(world, true);
+            var empty = new WorldSnapshot(world.WorkAreas, []);
+            for (int ms = 0; ms < 10000; ms += 50)
+            {
+                var step = b.Step(50, empty, CompanionMode.Quiet, true, false, set);
+                if (ms > 7000) Eq(PetBehaviorPhase.Idle, step.Phase, "不得循环失足");
+            }
+        });
+
+        Run("T5 飞行目标连续消失，不能反复重置改道时间", () =>
+        {
+            var b = NewBrain(new Random(5));
+            b.ForceFlyTo(edge, 650);
+            for (int ms = 0; ms < 7000; ms += 50)
+            {
+                var transient = new WorldSnapshot(world.WorkAreas, [edge with { SurfaceId = ms + 10 }]);
+                var step = b.Step(50, transient, CompanionMode.Quiet, true, false, set);
+                if (ms >= 6000) Eq(PetBehaviorPhase.Idle, step.Phase, "失去目标和地面后就地停放");
+            }
+        });
+
+        Run("T5 双向散步跨过 32px 的工作区缝隙，逐帧前进并按时收步", () =>
+        {
+            var left = floor with { Right = 1000 };
+            var right = floor with { SurfaceId = -2, Left = 1032 };
+            var gap = new WorldSnapshot([new(0, 0, 1000, 1040), new(1032, 0, 1920, 1040)], [left, right]);
+            foreach (int dir in new[] { -1, 1 })
+            {
+                var b = NewBrain(new ScriptedRandom(0, 0, 0, 0, 0, dir > 0 ? .8 : 0));
+                b.RecordedWalkEnabled = true;
+                LandOn(b, dir > 0 ? left : right, gap, true, 1016 - dir * 60);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                var walk = AnimSet(PetActionState.RunLeft, PetActionState.RunRight);
+                BehaviorStepResult Tick() => b.Step(20, gap, CompanionMode.Lively, true, false, walk);
+                for (int i = 0; i < 150; i++) Tick();
+                Eq(PetBehaviorPhase.Walk, b.Phase, "开始跨屏散步");
+                for (int i = 0; i < 500 && b.Phase == PetBehaviorPhase.Walk; i++)
+                {
+                    double x = b.Body.CenterX;
+                    Tick();
+                    True((b.Body.CenterX - x) * dir is >= 0 and < 5, "缝隙中不回跳和瞬移");
+                }
+                Eq(PetBehaviorPhase.Idle, b.Phase, "十秒内结束，不能在屏幕边界来回切换");
+                Eq(dir > 0 ? right.SurfaceId : left.SurfaceId, b.Body.PerchedSurfaceId, "跨到相邻地面");
+            }
+        });
+
+        Run("T5 关窗、瞬间横移或缩窄到脚下无支撑，从上帧可见位置解绑", () =>
+        {
+            foreach (var changed in new[] {
+                edge with { Left = 1760, Right = 1920 }, // 只剩比角色窄的可见片段
+                edge with { Left = 1400, Right = 1900 }, // 同一个句柄，整段跳到远处
+                edge with { Left = 440, Right = 610, TopY = 480 } })
+            foreach (var parking in Enum.GetValues<ParkingMode>())
+            {
+                var b = NewBrain(new Random(5));
+                LandOn(b, edge, world, true, 860);
+                b.SetParkingMode(parking, world, true);
+                b.EnterSleep();
+                var before = b.Step(16, world, CompanionMode.Quiet, true, false, set);
+                var next = b.Step(16, new WorldSnapshot(world.WorkAreas, [floor, changed]),
+                    CompanionMode.Quiet, true, false, set);
+                Near(before.Left, next.Left, .01, "脱离时不被带走");
+                Near(before.Top, next.Top, 1, "从上一帧高度开始");
+                Eq(parking == ParkingMode.StandInPlace ? PetBehaviorPhase.Sleep : PetBehaviorPhase.Fall,
+                    next.Phase, "按停放方式恢复");
+                True(next.PerchedSurfaceId == null, "脱离原窗沿");
+            }
+        });
+
+        Run("T5 从左侧裁窄但脚下仍有窗沿，不能视作整窗平移", () =>
+        {
+            var b = NewBrain(new Random(5));
+            LandOn(b, edge, world, true, 810);
+            var narrow = new WorldSnapshot(world.WorkAreas, [floor, edge with { Left = 740 }]);
+            var step = b.Step(16, narrow, CompanionMode.Quiet, true, false, set);
+            Eq(edge.SurfaceId, step.PerchedSurfaceId, "仍有支撑");
+            Near(810, b.Body.CenterX, .01, "保留脚下位置");
+        });
+
+        Run("T5 临着陆时目标突然移到屏幕另一端，不能一帧横跨桌面", () =>
+        {
+            var b = NewBrain(new Random(5));
+            LandOn(b, floor, world, true, 650);
+            b.ForceFlyTo(edge, 650);
+            for (int ms = 0; ms < 1240; ms += 20)
+                b.Step(20, world, CompanionMode.Quiet, true, false, set);
+            var jumped = new WorldSnapshot(world.WorkAreas,
+                [floor, edge with { Left = 1400, Right = 1900 }]);
+            for (int ms = 0; ms < 5000; ms += 20)
+            {
+                var before = b.Body;
+                var step = b.Step(20, jumped, CompanionMode.Quiet, true, false, set);
+                True(Math.Abs(step.Left - before.Left) < 32 && Math.Abs(step.Top - before.Top) < 32,
+                    $"改道突跳 {step.Left - before.Left:F1}, {step.Top - before.Top:F1}");
+            }
+            Eq(PetBehaviorPhase.Idle, b.Phase, "限时停稳");
+            True(b.Body.PerchedSurfaceId.HasValue, "落在真实平台");
+        });
+
+        Run("T5 无效落点、窗沿和工作区不能污染飞行坐标与时长", () =>
+        {
+            foreach (double bad in new[] { double.NaN, double.NegativeInfinity, double.PositiveInfinity })
+            {
+                var b = NewBrain(new Random(5));
+                LandOn(b, floor, world, true, 650);
+                b.ForceFlyTo(edge, bad);
+                var step = b.Step(20, world, CompanionMode.Quiet, true, false, set);
+                True(double.IsFinite(step.Left + step.Top + step.VelocityX + step.VelocityY),
+                    $"非法目标中心 {bad}");
+                b.ForceFlyTo(edge, 650);
+                var invalid = new WorldSnapshot([new(0, bad, 1600, 900), .. world.WorkAreas],
+                    [floor, edge with { Left = bad }]);
+                for (int ms = 0; ms < 6000; ms += 20)
+                {
+                    step = b.Step(20, invalid, CompanionMode.Quiet, true, false, set);
+                    True(double.IsFinite(step.Left + step.Top + step.VelocityX + step.VelocityY),
+                        $"异常快照 {bad}，第 {ms}ms");
+                }
+                Eq(PetBehaviorPhase.Idle, b.Phase, "脱离异常目标");
+                Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "改道正常地面");
+            }
+        });
+
+        Run("T5 甩手下落恰好穿过双屏缝隙时，不穿透整个桌面底边", () =>
+        {
+            var gap = new WorldSnapshot([new(0, 0, 1000, 1040), new(1032, 0, 1920, 1040)],
+                [floor with { Right = 1000 }, floor with { SurfaceId = -2, Left = 1032 }]);
+            var b = NewBrain(new Random(5));
+            double top = 965 - 208 * AutonomousPetBrain.FootRatio;
+            b.BeginDrag(808, top);
+            b.UpdateDrag(808, top, 900, 600);
+            b.EndDrag(gap, true);
+            for (int ms = 0; ms < 2000; ms += 20)
+            {
+                b.Step(20, gap, CompanionMode.Quiet, true, false, set);
+                True(b.Body.FootY <= 1040.01, $"缝隙处脚底越界 {b.Body.FootY:F2}");
+            }
+            True(b.Body.PerchedSurfaceId.HasValue, "吸附到缝隙边缘");
+        });
+
+        Run("T5 没有可用平台时在桌面底边甩手，不能先飞出屏幕再弹回来", () =>
+        {
+            var empty = new WorldSnapshot(world.WorkAreas, []);
+            var b = NewBrain(new Random(5));
+            double top = floor.TopY - 208 * AutonomousPetBrain.FootRatio;
+            b.BeginDrag(600, top);
+            b.UpdateDrag(600, top, 0, 900);
+            b.EndDrag(empty, true);
+            for (int ms = 0; ms < 1500; ms += 20)
+            {
+                b.Step(20, empty, CompanionMode.Quiet, true, false, set);
+                True(b.Body.FootY <= 1040.01, $"无平台时越界 {b.Body.FootY:F2}");
+            }
+            Eq(PetBehaviorPhase.Idle, b.Phase, "停稳");
+        });
+
+        Run("T5 同一帧缩放与窗沿突移，尺寸同步不能绕过支撑检查", () =>
+        {
+            var b = NewBrain(new Random(5));
+            LandOn(b, edge, world, true, 650);
+            var changed = new WorldSnapshot(world.WorkAreas, [floor, edge with { Left = 1400, Right = 1900 }]);
+            b.SyncBodyGeometry(650 - 144, 500 - 312 * AutonomousPetBrain.FootRatio, 288, 312, changed, true);
+            Near(650, b.Body.CenterX, .01, "不吸到远处窗沿");
+            Eq(PetBehaviorPhase.Fall, b.Phase, "恢复失足保护");
+        });
+
+        Run("T5 在连续双屏接缝甩手，不先挪动半个身位", () =>
+        {
+            var adjacent = new WorldSnapshot([new(0, 0, 1000, 1040), new(1000, 0, 1920, 1040)],
+                [floor with { Right = 1000 }, floor with { SurfaceId = -2, Left = 1000 }]);
+            var b = NewBrain(new Random(5));
+            b.BeginDrag(904, 300);
+            b.UpdateDrag(904, 300, 600, 0);
+            b.EndDrag(adjacent, true);
+            Near(1000, b.Body.CenterX, .01, "甩手的起点仍是屏幕接缝");
+            b.Step(20, adjacent, CompanionMode.Quiet, true, false, set);
+            True(b.Body.CenterX is > 1000 and <= 1012, "只叠加一帧惯性");
+        });
+
+        Run("T5 松手吸附后首帧已重新起飞或失足，不把旧落地冲击带入新阶段", () =>
+        {
+            foreach (bool fly in new[] { true, false })
+            {
+                var b = NewBrain(new Random(5));
+                double top = edge.TopY - 208 * AutonomousPetBrain.FootRatio;
+                b.BeginDrag(540, top);
+                b.UpdateDrag(540, top, 230, 250);
+                b.EndDrag(world, true);
+                if (fly) b.ForceFlyTo(floor, 1300);
+                var step = b.Step(20, world, CompanionMode.Quiet, false, false, set);
+                Eq(fly ? PetBehaviorPhase.Fly : PetBehaviorPhase.Fall, step.Phase, "已离开窗沿");
+                True(!step.JustLanded, "已被抢占的落地不再触发回弹");
+                Near(b.Body.VelocityY, step.VelocityY, .01, "使用当前速度");
+            }
+        });
+
+        Run("T5 屏幕边缘高速甩手，接住前身体不能完全飞出桌面", () =>
+        {
+            foreach (int dir in new[] { 1, -1 })
+            {
+                var b = NewBrain(new Random(5));
+                double left = dir > 0 ? 1728 : 0;
+                b.BeginDrag(left, 0);
+                b.UpdateDrag(left, 0, dir * 900, -900);
+                b.EndDrag(world, true);
+                for (int ms = 0; ms < 12000; ms += 20)
+                {
+                    var s = b.Step(20, world, CompanionMode.Quiet, false, false, set);
+                    True(b.Body.CenterX is >= 0 and <= 1920 && s.Top >= 0 && b.Body.FootY <= 1040.01,
+                        $"甩出 {ms}ms，中心 {b.Body.CenterX:F1} 顶边 {s.Top:F1}");
+                }
+                Eq(floor.SurfaceId, b.Body.PerchedSurfaceId, "最终落到地面");
+            }
+        });
+    }
+
+    // 复用主窗的先后顺序。输入先改变行为，时间轴完成回调先于 Step，最后才切换动作。
+    private sealed class PetSimulation
+    {
+        public readonly AutonomousPetBrain Brain;
+        public readonly SpriteTimelinePlayer Player;
+        public readonly PetSettings Settings;
+        public readonly List<PetActionState> Completed = [];
+        public WorldSnapshot World;
+        public PetBehaviorPhase BeforeStep;
+        private readonly HashSet<PetActionState> _animations;
+
+        public PetSimulation(CharacterManifest manifest, WorldSnapshot world, PerchSurface start,
+            ParkingMode parking = ParkingMode.FreeHover, int seed = 5)
+        {
+            World = world;
+            Settings = new PetSettings { Parking = parking, Mode = CompanionMode.Quiet };
+            _animations = manifest.Animations.Keys.ToHashSet();
+            Brain = new AutonomousPetBrain((start.Left + start.Right) / 2 - 96,
+                start.TopY - 208 * AutonomousPetBrain.FootRatio, 192, 208, new Random(seed))
+            {
+                DailyGesturesEnabled = true,
+                RecordedWalkEnabled = true,
+                FlightPreparationMs = manifest.Animations[PetActionState.Fly].TakeoffFrames!
+                    .Take(5).Sum(f => f.DurationMs)
+            };
+            Brain.RestoreParking(Settings, world, _animations);
+            Player = new SpriteTimelinePlayer(manifest);
+            Player.OneShotCompleted += state =>
+            {
+                if (state == PetActionState.Blink) return;
+                Completed.Add(state);
+                Brain.NotifyOneShotCompleted();
+            };
+        }
+
+        public void Play(PetActionState action)
+        {
+            if (Brain.Phase == PetBehaviorPhase.Sleep) Brain.WakeUp();
+            Brain.NotifyOneShotStarted(action);
+            if (Brain.Phase is PetBehaviorPhase.Emote or PetBehaviorPhase.Activity && Player.CurrentState == action)
+                Player.Play(action, restartIfSame: true);
+        }
+
+        public void Grab()
+        {
+            Player.CancelHeadPat();
+            var pose = Brain.Step(0, World, Settings.Mode, Settings.WindowPerchEnabled);
+            Brain.BeginDrag(pose.Left, pose.Top);
+        }
+
+        public void SwitchParking()
+        {
+            Settings.Parking = Settings.Parking == ParkingMode.FreeHover
+                ? ParkingMode.StandInPlace : ParkingMode.FreeHover;
+            Brain.SetParkingMode(Settings.Parking, World, Settings.WindowPerchEnabled);
+        }
+
+        public BehaviorStepResult Tick(int dt = 20)
+        {
+            if (Brain.ShouldAdvanceTimeline(Player.CurrentState)) Player.Advance(dt);
+            Brain.HoldingPose = Player.Patting;
+            BeforeStep = Brain.Phase;
+            var step = Brain.Step(dt, World, Settings.Mode, Settings.WindowPerchEnabled,
+                Settings.ActiveFlightPreference, _animations);
+            if (step.RequestedAnimation is { } action)
+            {
+                bool opening = step.Phase is PetBehaviorPhase.Fly or PetBehaviorPhase.Dragged &&
+                    Player.CurrentState is PetActionState.Idle or PetActionState.Blink;
+                Player.Play(action, step.RestartAnimation);
+                if (opening) Player.OpenWings();
+            }
+            return step;
+        }
+
+        public void Advance(int ms)
+        {
+            for (; ms > 0; ms -= 20) Tick(Math.Min(20, ms));
+        }
+    }
+
+    private static void RunInterruptionTests(CharacterManifest manifest)
+    {
+        var world = MakeSingleWorld(out var floor, out var edge);
+        Run("T5 尺寸同步碰上关窗，沿用正常失去窗沿的处理，不丢睡眠和坐姿", () =>
+        {
+            foreach (var mode in Enum.GetValues<ParkingMode>())
+            foreach (var phase in new[] { PetBehaviorPhase.Idle, PetBehaviorPhase.Sleep, PetBehaviorPhase.Activity })
+            {
+                var sim = new PetSimulation(manifest, world, edge, mode);
+                if (phase == PetBehaviorPhase.Sleep) sim.Brain.EnterSleep();
+                if (phase == PetBehaviorPhase.Activity) sim.Play(PetActionState.ReadBook);
+                sim.Advance(1200);
+                var last = sim.Tick();
+                var body = sim.Brain.Body;
+                sim.World = new WorldSnapshot(world.WorkAreas, [floor]);
+                sim.Brain.SyncBodyGeometry(body.Left, body.Top, body.Width, body.Height, sim.World, true);
+                var next = sim.Tick();
+                Eq(mode == ParkingMode.FreeHover ? PetBehaviorPhase.Fall : phase, next.Phase, $"{mode} {phase}");
+                Near(last.Top, next.Top, 1, "不能跳回站立锚点");
+                True(next.PerchedSurfaceId == null, "不再跟随");
+            }
+        });
+
+        Run("T5 起飞途中拖起、松手收翅、落地末格再拖起，不抢跑也不补发完成", () =>
+        {
+            var sim = new PetSimulation(manifest, world, edge, ParkingMode.StandInPlace);
+            sim.Brain.ForceFlyTo(edge, 690);
+            sim.Advance(200);
+            sim.Grab();
+            Eq(PetBehaviorPhase.Dragged, sim.Tick().Phase, "短途展翅时接管");
+            var pose = sim.Player.CurrentFrameRef;
+            sim.Brain.EndDrag(world, true);
+            sim.Tick(100);
+            Eq(PetActionState.Land, sim.Player.CurrentState, "松手收翅");
+            Eq(pose, sim.Player.CurrentFrameRef, "收翅首格从可见翼角开始");
+            for (int i = 0; i < 3; i++)
+            {
+                for (int ms = 0; ms < 1000 && !sim.Player.OnLastFrame; ms++) sim.Tick(1);
+                Eq(PetActionState.Land, sim.Player.CurrentState, "正在收翅");
+                pose = sim.Player.CurrentFrameRef;
+                sim.Grab();
+                sim.Tick(100);
+                Eq(PetActionState.Fly, sim.Player.CurrentState, "重新抓起");
+                Eq(0, sim.Completed.Count, "不能结束已取消的落地");
+                Eq(pose, sim.Player.CurrentFrameRef, "接回同一翼角");
+                sim.Advance(120);
+                sim.Brain.EndDrag(world, true);
+                sim.Tick();
+            }
+            sim.Advance(1500);
+            True(sim.Completed.SequenceEqual([PetActionState.Land]), "只完成最后一次收翅");
+            Eq(PetBehaviorPhase.Idle, sim.Brain.Phase, "最终站稳");
+        });
+
+        PetSimulation BeforeTransition(PetActionState stage, ParkingMode mode)
+        {
+            var sim = new PetSimulation(manifest, world, edge, mode);
+            sim.Brain.EnterSleep();
+            sim.Tick();
+            sim.Advance(stage switch
+            {
+                PetActionState.Yawn => 2499,
+                PetActionState.CurlUp => 2500 + 3839,
+                PetActionState.Sleep => 2500 + 3840 + 14999,
+                _ => 2500 + 3840 + 200
+            });
+            if (stage == PetActionState.Wake)
+            {
+                sim.Brain.WakeUp();
+                sim.Tick();
+                sim.Advance(1499);
+            }
+            Eq(stage, sim.Player.CurrentState, "到达指定打断位置");
+            sim.Completed.Clear();
+            return sim;
+        }
+
+        foreach (var stage in new[] { PetActionState.Yawn, PetActionState.CurlUp, PetActionState.Sleep, PetActionState.Wake })
+        Run($"T5 {stage} 末格拖起、关窗、切换停放、连续点播", () =>
+        {
+            foreach (var mode in Enum.GetValues<ParkingMode>())
+            {
+                var drag = BeforeTransition(stage, mode);
+                drag.Grab();
+                Eq(PetBehaviorPhase.Dragged, drag.Tick().Phase, "随时能拖起");
+                Eq(0, drag.Completed.Count, "取消的睡眠过渡不能回调");
+                drag.Brain.EndDrag(world, true);
+                drag.Advance(1600);
+                Eq(PetBehaviorPhase.Idle, drag.Brain.Phase, "松手站稳");
+
+                var close = BeforeTransition(stage, mode);
+                close.World = new WorldSnapshot(world.WorkAreas, [floor]);
+                var result = close.Tick();
+                True(result.PerchedSurfaceId == null, "关窗解除绑定");
+                if (mode == ParkingMode.FreeHover)
+                {
+                    Eq(PetBehaviorPhase.Fall, result.Phase, "自由模式从原处下落");
+                    close.Advance(6500);
+                    Eq(floor.SurfaceId, close.Brain.Body.PerchedSurfaceId, "失足被接住");
+                    Eq(PetBehaviorPhase.Idle, close.Brain.Phase, "落地后不复睡");
+                }
+                else if (stage != PetActionState.Wake)
+                    Eq(PetBehaviorPhase.Sleep, result.Phase, "原地站立时保留睡眠");
+
+                var changed = BeforeTransition(stage, mode);
+                changed.SwitchParking();
+                changed.Tick();
+                if (stage == PetActionState.Wake)
+                    Eq(PetActionState.Wave, changed.Player.CurrentState, "切换停放不吞掉叫醒回应");
+                else
+                {
+                    changed.Advance(4000);
+                    Eq(PetActionState.Sleep, changed.Player.CurrentState, "不重新打哈欠，按原进度入睡");
+                }
+
+                var replay = BeforeTransition(stage, mode);
+                replay.Play(PetActionState.ReadBook);
+                replay.Tick();
+                replay.Advance(500);
+                replay.Play(PetActionState.ReadBook);
+                Eq(0, replay.Player.CurrentFrameIndex, "主动重播从头开始");
+                replay.Advance(16000);
+                True(replay.Completed.SequenceEqual([PetActionState.ReadBook]), "只完成最后点播的动作");
+                Eq(PetBehaviorPhase.Idle, replay.Brain.Phase, "收腿并恢复待机");
+            }
+        });
+
+        foreach (var study in new[] { PetActionState.ReadBook, PetActionState.Coding })
+        Run($"T5 {study} 等待摸头安全帧时拖起、切安静、哄睡和重播", () =>
+        {
+            foreach (string input in new[] { "拖起", "安静", "哄睡", "重播" })
+            {
+                var sim = new PetSimulation(manifest, world, edge);
+                sim.Settings.Mode = CompanionMode.Lively;
+                sim.Play(study);
+                sim.Tick();
+                sim.Advance(5950);
+                True(sim.Player.RequestHeadPat() && !sim.Player.Patting, "已申请，仍在等手部动作结束");
+                sim.Advance((study == PetActionState.ReadBook ? 6600 : 7108) - 5950 - 1);
+                True(!sim.Player.Patting, "离安全帧还剩 1ms");
+                switch (input)
+                {
+                    case "拖起": sim.Grab(); break;
+                    case "安静": sim.Settings.Mode = CompanionMode.Quiet; break;
+                    case "哄睡": sim.Brain.EnterSleep(); break;
+                    case "重播": sim.Play(study); break;
+                }
+                sim.Tick();
+                Eq(input == "安静", sim.Player.Patting, "切安静保留互动，其他输入主动接管");
+                Eq(sim.Player.Patting, sim.Brain.HoldingPose, $"{input} 后不能残留旧的暂停状态");
+                if (input == "拖起")
+                {
+                    Eq(PetBehaviorPhase.Dragged, sim.Brain.Phase, "拖起优先");
+                    sim.Brain.EndDrag(world, true);
+                }
+                if (input == "安静")
+                {
+                    Eq(study, sim.Player.CurrentState, "保留学习内容");
+                    Eq(study == PetActionState.ReadBook ? 71 : 78, sim.Player.CurrentFrameIndex, "在目标安全帧暂停");
+                }
+                sim.Advance(17000);
+                Eq(input == "哄睡" ? PetBehaviorPhase.Sleep : PetBehaviorPhase.Idle, sim.Brain.Phase, input);
+                Eq(input is "安静" or "重播" ? 1 : 0, sim.Completed.Count(s => s == study), "活动完成次数");
+            }
+        });
+
+        Run("T5 学习或表情最后 1ms 被哄睡打断，不补发过期完成事件", () =>
+        {
+            foreach (var action in new[] { PetActionState.Coding, PetActionState.ReadBook, PetActionState.Wave })
+            {
+                var sim = new PetSimulation(manifest, world, edge);
+                sim.Play(action);
+                sim.Tick();
+                sim.Advance(manifest.Animations[action].Frames.Sum(f => f.DurationMs) - 1);
+                sim.Brain.EnterSleep();
+                sim.Tick();
+                Eq(0, sim.Completed.Count, $"{action} 已被中断");
+                Eq(PetActionState.Yawn, sim.Player.CurrentState, "新动作生效");
+            }
+        });
+
+        Run("T5 亲近状态和气泡冷却跨越长整型时钟上界，间隔仍有效", () =>
+        {
+            var p = new CompanionPersonality();
+            var settings = new PetSettings { BubblesEnabled = true };
+            long start = long.MaxValue - 1000;
+            p.Pat(start);
+            p.Update(settings, 8, start + 1);
+            Eq(CompanionMood.Content, p.Mood, "时钟接近上界时摸头仍生效");
+            True(p.TryLine(settings, CompanionMoment.Reading, start) != null, "第一次表达");
+            True(p.TryLine(settings, CompanionMoment.Pat, start + 1) == null, "不因溢出连发");
+            p.Update(settings, 8, unchecked(start + 90000));
+            Eq(CompanionMood.Calm, p.Mood, "亲近到期");
+            True(p.TryLine(settings, CompanionMoment.Pat, unchecked(start + 120000)) != null, "两分钟后回应");
+            True(p.TryLine(settings, CompanionMoment.Coding, unchecked(start + 419999)) == null, "主动冷却未结束");
+            True(p.TryLine(settings, CompanionMoment.Coding, unchecked(start + 420000)) != null, "七分钟后主动表达");
+        });
+
+        Run("T5 连眨等待遇到长时间禁止眨眼，倒计时停在零且恢复后只补一下", () =>
+        {
+            var blink = new IdleBlinkController(doubleBlinkChance: 1, random: new ScriptedRandom());
+            True(blink.Tick(6000, true), "第一次眨眼");
+            for (int i = 0; i < 1000; i++) blink.Tick(50, false);
+            Near(0, blink.RemainingMs, 0, "等待期间不能累积负值");
+            True(blink.Tick(1, true) && !blink.Tick(200, true), "恢复后没有三连眨");
+        });
+
+        Run("T5 最长 995ms 收翅遇到松手首帧卡顿也能完整播完", () =>
+        {
+            var sim = new PetSimulation(manifest, world, edge, ParkingMode.StandInPlace);
+            sim.Grab();
+            sim.Tick();
+            var fly = manifest.Animations[PetActionState.Fly];
+            int hover = Array.IndexOf(manifest.Animations[PetActionState.Land].LandingFrames!, 0);
+            sim.Advance(fly.TakeoffFrames!.Sum(f => f.DurationMs) + fly.Frames.Take(hover).Sum(f => f.DurationMs));
+            Eq(hover, sim.Player.CurrentFrameIndex, "进入最长收翅轨迹");
+            sim.Brain.EndDrag(world, true);
+            sim.Tick(100);
+            sim.Advance(994);
+            Eq(PetActionState.Land, sim.Player.CurrentState, "最后一格没有提前切断");
+            sim.Tick(1);
+            True(sim.Completed.SequenceEqual([PetActionState.Land]), "只由播放器自然结束一次");
+        });
+
+        Run("T5 倒计时在非整除帧步长耗尽时归零，丢失完成通知也能退出", () =>
+        {
+            var b = NewBrain(new ScriptedRandom());
+            LandOn(b, floor, world, true, 620);
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            var actions = AnimSet(PetActionState.Think);
+            BehaviorStepResult Tick() => b.Step(73, world, CompanionMode.Quiet, true, false, actions);
+            for (int i = 0; i < 42; i++) Tick();
+            Eq(PetBehaviorPhase.Emote, b.Phase, "已做决策");
+            Near(0, b.Timers.Decision, 0, "待机倒计时");
+            foreach (var action in new[] { PetActionState.Think, PetActionState.ReadBook, PetActionState.SitDangle })
+            {
+                b.NotifyOneShotStarted(action);
+                for (int i = 0; i < 260 && b.Phase != PetBehaviorPhase.Idle; i++) Tick();
+                Eq(PetBehaviorPhase.Idle, b.Phase, $"{action} 超时退出");
+                var t = b.Timers;
+                True(t.Emote >= 0 && t.Activity >= 0 && t.Sit >= 0, $"{action} 超时不留下负数");
+            }
+        });
+    }
+
+    private static void RunEightHourSimulation(CharacterManifest manifest, int seed)
+    {
+        const int duration = 28_800_000, dt = 20;
+        var random = new Random(seed);
+        var areas = new ScreenRect[] { new(0, 0, 1920, 1040), new(-1600, 80, -16, 1080) };
+        var floor = new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1040);
+        var secondary = new PerchSurface(-2, SurfaceKind.TaskbarFloor, -1600, -16, 1080);
+        var windows = new PerchSurface?[]
+        {
+            new(1, SurfaceKind.WindowTop, 100, 920, 480),
+            new(2, SurfaceKind.WindowTop, 1100, 1710, 180),
+            new(3, SurfaceKind.WindowTop, -1500, -800, 650)
+        };
+        WorldSnapshot Snapshot() => new(areas, [floor, secondary, .. windows.OfType<PerchSurface>()]);
+        var sim = new PetSimulation(manifest, Snapshot(), floor, seed: seed + 1);
+        var (brain, player, settings) = (sim.Brain, sim.Player, sim.Settings);
+        settings.Mode = CompanionMode.Lively;
+        settings.Frequency = ActivityFrequency.VeryEnergetic;
+        settings.AllowStandingFlight = settings.BubblesEnabled = true;
+        brain.SetFrequency(settings);
+        var motion = new MotionFeelEngine { FlightIncludesHover = true };
+        var blink = new IdleBlinkController(random: new Random(seed + 2));
+        var eyes = new SpriteTimelinePlayer(manifest);
+        var gaze = new GazeTracker(manifest.LookDirections, manifest.NeutralFrame.ToCoord());
+        var oneShotLimits = manifest.Animations.Where(pair => !pair.Value.Loop)
+            .ToDictionary(pair => pair.Key, pair => pair.Value.Frames.Sum(f => f.DurationMs));
+        // 叫醒时还可能倒放 96 格蜷尾，长于清单中从熟睡叫醒的 1500ms。
+        oneShotLimits[PetActionState.Wake] = 2000;
+
+        int added = 0, closed = 0, moved = 0, narrow = 0, low = 0, jumps = 0;
+        void ChangeWindow()
+        {
+            int i = random.Next(windows.Length);
+            var area = areas[i == 2 ? 1 : 0];
+            double x = area.Left + random.Next(20, (int)area.Width - 750);
+            double y = area.Top + random.Next(260, 850);
+            var edge = new PerchSurface(i + 1, SurfaceKind.WindowTop, x, x + 700, y);
+            if (windows[i] is not { } old) added++;
+            else
+            {
+                switch (random.Next(8))
+                {
+                    case 0: windows[i] = null; closed++; return;
+                    case 1: edge = old with { Right = old.Left + 160 }; narrow++; break;
+                    case 2: edge = old with { TopY = area.Top + 180 }; low++; break;
+                    case 3: jumps++; break;
+                    default:
+                        double dx = Math.Clamp(old.Left + random.Next(-60, 61), area.Left, area.Right - old.Width) - old.Left;
+                        edge = old with { Left = old.Left + dx, Right = old.Right + dx,
+                            TopY = Math.Clamp(old.TopY + random.Next(-40, 41), area.Top + 160, area.Bottom - 80) };
+                        moved++;
+                        break;
+                }
+            }
+            windows[i] = edge;
+        }
+
+        int now = 0, lastLine = -420000, lastActiveLine = -420000, lines = 0;
+        void Speak(CompanionMoment moment)
+        {
+            if (brain.Personality.TryLine(settings, moment, now) == null) return;
+            True(now - lastLine >= 120000, "气泡间隔不足两分钟");
+            lastLine = now;
+            lines++;
+            if (moment == CompanionMoment.Pat) return;
+            True(settings.Mode != CompanionMode.Quiet && now - lastActiveLine >= 420000, "主动表达违反冷却或模式");
+            lastActiveLine = now;
+        }
+
+        int nextInput = 6000, releaseAt = -1, plays = 0, pats = 0, queuedPats = 0, sleeps = 0, wakes = 0;
+        int drags = 0, modeChanges = 0, parkingChanges = 0, manualFlights = 0;
+        int age = 0, shotMs = 0, patMs = 0;
+        PetActionState[] actions = [PetActionState.ReadBook, PetActionState.Coding, PetActionState.SitDangle,
+            PetActionState.Yawn, PetActionState.Wave, PetActionState.Think, PetActionState.Notify];
+        void Wake()
+        {
+            brain.WakeUp();
+            if (brain.Phase == PetBehaviorPhase.Idle) sim.Play(PetActionState.Wave);
+            wakes++;
+        }
+
+        void Interact()
+        {
+            // 随机间隔有意长于部分动作，让超时检查也能覆盖没有用户接管的整段。
+            nextInput = now + dt * random.Next(150, 1401);
+            int choice = random.Next(12);
+            if (choice == 0)
+            {
+                settings.Mode = settings.Mode == CompanionMode.Lively ? CompanionMode.Quiet : CompanionMode.Lively;
+                modeChanges++;
+            }
+            else if (choice == 1)
+            {
+                sim.SwitchParking();
+                parkingChanges++;
+            }
+            else if (choice == 2) settings.WindowPerchEnabled = !settings.WindowPerchEnabled;
+            else if (choice is 3 or 4)
+            {
+                sim.Grab();
+                drags++;
+                releaseAt = now + dt * random.Next(1, 28);
+            }
+            else if (brain.Phase == PetBehaviorPhase.Sleep) Wake();
+            else if (brain.Phase is not (PetBehaviorPhase.Fly or PetBehaviorPhase.Fall or PetBehaviorPhase.WingCatch))
+            {
+                if (choice == 5)
+                {
+                    brain.EnterSleep();
+                    sleeps++;
+                }
+                else if (choice == 6)
+                {
+                    var target = sim.World.Surfaces[random.Next(settings.WindowPerchEnabled ? sim.World.Surfaces.Count : 2)];
+                    brain.ForceFlyTo(target, (target.Left + target.Right) / 2);
+                    manualFlights++;
+                }
+                else if (choice is 7 or 8 && brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
+                {
+                    brain.Personality.Pat(now);
+                    motion.TriggerPatBounce();
+                    Speak(CompanionMoment.Pat);
+                    if (player.RequestHeadPat() && !player.Patting) queuedPats++;
+                    pats++;
+                }
+                else
+                {
+                    var action = actions[random.Next(actions.Length)];
+                    sim.Play(action);
+                    settings.RememberSelection(action);
+                    plays++;
+                    age = shotMs = patMs = 0; // 显式重播才重置同名动作的超时计时。
+                }
+            }
+        }
+
+        void Drag()
+        {
+            var target = sim.World.Surfaces[random.Next(sim.World.Surfaces.Count)];
+            double x = (target.Left + target.Right - brain.Body.Width) / 2;
+            double y = target.TopY - brain.Body.Height * AutonomousPetBrain.FootRatio;
+            bool release = now == releaseAt;
+            bool toss = release && random.Next(3) == 0;
+            if (!release || toss || random.Next(4) == 0) y = random.Next(80, 740);
+            brain.UpdateDrag(x, y, toss ? random.Next(-900, 901) : 0, toss ? 750 : 0);
+            if (release) brain.EndDrag(sim.World, settings.WindowPerchEnabled);
+        }
+
+        int frames = 0, walks = 0, flights = 0, quietFrames = 0, standingFrames = 0;
+        int quietWalks = 0, quietFlights = 0, standingWalks = 0, blinks = 0, landings = 0;
+        var maximum = new int[Enum.GetValues<PetBehaviorPhase>().Length];
+        PetBehaviorPhase previous = brain.Phase;
+        PetActionState previousAnimation = player.CurrentState;
+        void CheckFrame(BehaviorStepResult step)
+        {
+            var body = brain.Body;
+            True(double.IsFinite(step.Left) && double.IsFinite(step.Top) &&
+                double.IsFinite(step.VelocityX) && double.IsFinite(step.VelocityY) &&
+                double.IsFinite(body.VelocityX) && double.IsFinite(body.VelocityY), "坐标或速度非有限值");
+            True(body.CenterX is >= -1600 and <= 1920 && body.Top >= 0 && body.FootY <= 1080.01 &&
+                step.Left >= -1600 - body.Width / 2 && step.Left <= 1920 - body.Width / 2 &&
+                step.Top >= 0 && step.Top + body.Height * AutonomousPetBrain.FootRatio <= 1080.01, "越过虚拟桌面");
+            if (step.PerchedSurfaceId is long id)
+                True(sim.World.Surfaces.Any(s => s.SurfaceId == id), "仍绑定已消失的窗口");
+
+            var t = brain.Timers;
+            True(t.Decision is >= 0 and <= 120000 && t.Emote is >= 0 and <= 6000 &&
+                t.Activity is >= 0 and <= 18000 && t.Sit is >= 0 and <= 16000 &&
+                t.YawnCooldown is >= 0 and <= 90000 && t.Walk is >= 0 and <= 16000 &&
+                t.Fall is >= 0 and <= 320 && t.FlightDuration is >= 0 and <= 2400 &&
+                t.Flight >= -brain.FlightPreparationMs && t.Flight <= t.FlightDuration + dt, "计时器越界");
+            True(blink.RemainingMs is >= 0 and <= 6000 && player.FrameProgress is >= 0 and < 1 &&
+                player.PatElapsedMs is >= 0 and < SpriteTimelinePlayer.PatDurationMs &&
+                brain.RecordedWalkFrame is null or (>= 0 and < 128), "眨眼、摸头或动画帧越界");
+
+            if (step.Phase != previous) age = patMs = 0;
+            age += dt;
+            if (player.Patting) patMs += dt;
+            int limit = step.Phase switch
+            {
+                PetBehaviorPhase.Fly => 5100, // 2400ms 航程 + 一次改道 + 蓄力和帧余量
+                PetBehaviorPhase.Walk => 16000,
+                PetBehaviorPhase.Emote => 6500,
+                PetBehaviorPhase.Activity => 18100 + patMs,
+                PetBehaviorPhase.Sit => 16100,
+                PetBehaviorPhase.Fall => 320,
+                PetBehaviorPhase.WingCatch => 10000,
+                PetBehaviorPhase.Dragged => 600,
+                _ => int.MaxValue // 悬停、待机和熟睡允许持续。
+            };
+            True(age <= limit && patMs <= 10000, "阶段超过退出时限");
+            maximum[(int)step.Phase] = Math.Max(maximum[(int)step.Phase], age);
+            if (player.CurrentState != previousAnimation || !player.IsPlayingOneShot) shotMs = 0;
+            if (player.IsPlayingOneShot && !player.Patting)
+            {
+                shotMs += dt;
+                True(shotMs <= oneShotLimits[player.CurrentState] + 2 * dt, "非循环动画超时");
+            }
+            if (step.Phase == PetBehaviorPhase.Sleep && age > 6500)
+                Eq(PetActionState.Sleep, player.CurrentState, "入睡过渡超时");
+
+            bool quiet = settings.Mode == CompanionMode.Quiet;
+            bool standing = settings.Parking == ParkingMode.StandInPlace;
+            if (quiet) quietFrames++;
+            if (standing) standingFrames++;
+            if (step.JustLanded) landings++;
+            if (step.Phase == PetBehaviorPhase.Walk && sim.BeforeStep != PetBehaviorPhase.Walk)
+            {
+                walks++;
+                if (quiet) quietWalks++;
+                if (standing) standingWalks++;
+            }
+            // 手动命令在 Step 前已进入 Fly。空中转向、拖拽、失足保护都不算新起飞。
+            if (step.Phase == PetBehaviorPhase.Fly && sim.BeforeStep != PetBehaviorPhase.Fly)
+            {
+                flights++;
+                if (quiet) quietFlights++;
+            }
+            True(step.Phase != PetBehaviorPhase.Walk || (!quiet && !standing), "禁止移动时仍在散步");
+            previous = step.Phase;
+            previousAnimation = player.CurrentState;
+        }
+
+        void Animate(BehaviorStepResult step)
+        {
+            if (step.RequestedAnimation == PetActionState.ReadBook) Speak(CompanionMoment.Reading);
+            if (step.RequestedAnimation == PetActionState.Coding) Speak(CompanionMoment.Coding);
+            if (step is { Phase: PetBehaviorPhase.Emote, RequestedAnimation: PetActionState.Yawn })
+                Speak(CompanionMoment.Yawn);
+            bool idle = player.CurrentState == PetActionState.Idle && !player.Patting;
+            bool looking = false;
+            if (step.AllowGaze && idle && now % 8000 < 2400)
+            {
+                var result = gaze.Update(now / 20 % 600 - 300, 140, dt);
+                looking = result.IsLooking;
+                True(!looking || result.AngleDeg is >= 0 and < 360, "注视角度越界");
+            }
+            else gaze.Reset();
+            if (player.CurrentState == PetActionState.SitDangle && brain.SeatTransition(player) == null)
+            {
+                if (eyes.IsPlayingOneShot) eyes.Advance(dt);
+                if (blink.Tick(dt, !eyes.IsPlayingOneShot)) { eyes.Play(PetActionState.FlyBlink); blinks++; }
+            }
+            else
+            {
+                if (eyes.IsPlayingOneShot) eyes.Play(PetActionState.Idle);
+                if (step.AllowBlink && !looking && blink.Tick(dt, idle))
+                {
+                    // 连眨两下时，第一下完成和第二下启动可能位于同一拍。
+                    player.Play(PetActionState.Blink);
+                    shotMs = 0;
+                    blinks++;
+                }
+            }
+            var phase = player.CurrentState == PetActionState.Fly && step.Phase == PetBehaviorPhase.Idle
+                ? PetBehaviorPhase.Fly : step.Phase;
+            var m = motion.Update(dt, phase, step.VelocityX, step.VelocityY, step.JustLanded);
+            True(m.ScaleX is >= .82 and <= 1.18 && m.ScaleY is >= .82 and <= 1.18 &&
+                Math.Abs(m.OffsetX) <= 20 && Math.Abs(m.OffsetY) <= 20 && Math.Abs(m.RotationDeg) <= 18,
+                "微动超出范围");
+        }
+
+        try
+        {
+            for (; now < duration; now += dt)
+            {
+                // 最后 30 秒停止随机输入，必要时先叫醒，再等待已开始的动作自然结束。
+                if (now == duration - 30000)
+                {
+                    settings.Frequency = ActivityFrequency.Relaxed;
+                    brain.SetFrequency(settings);
+                    if (brain.Phase == PetBehaviorPhase.Sleep) Wake();
+                }
+                if (now % 120 == 0)
+                {
+                    if (now % 1200 == 0 && now < duration - 30000)
+                    {
+                        ChangeWindow();
+                        sim.World = Snapshot();
+                    }
+                    brain.Personality.Update(settings, (20 + now / 3600000) % 24, now);
+                }
+                if (now == nextInput && now < duration - 30000) Interact();
+                if (brain.Phase == PetBehaviorPhase.Dragged) Drag();
+                var step = sim.Tick(dt);
+                Animate(step);
+                CheckFrame(step);
+                frames++;
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new Exception($"seed={seed} t={now}ms {brain.Phase}/{player.CurrentState} 持续{age}ms，" +
+                $"位置({brain.Body.Left:F2},{brain.Body.Top:F2}) 计时{brain.Timers}，{ex.Message}", ex);
+        }
+        Console.WriteLine($"    模拟统计 seed={seed} {frames * dt}ms {frames}帧，窗沿增{added} 删{closed} 平移{moved} 突移{jumps} 窄{narrow} 低{low}");
+        Console.WriteLine($"    模拟统计 点播{plays} 摸头{pats} 排队{queuedPats} 哄睡{sleeps} 叫醒{wakes} 拖拽{drags} 切陪伴{modeChanges} 切停放{parkingChanges} 手动飞{manualFlights}");
+        Console.WriteLine($"    模拟统计 自主走{walks} 飞{flights} 落地信号{landings} 眨眼{blinks} 气泡{lines}，安静{quietFrames}帧走{quietWalks}飞{quietFlights}，原地{standingFrames}帧走{standingWalks}");
+        Console.WriteLine("    模拟统计 各阶段最长连续毫秒 " + string.Join(" ", Enum.GetValues<PetBehaviorPhase>()
+            .Select(phase => $"{phase}={maximum[(int)phase]}")));
+        Eq(duration, frames * dt, "完整八小时");
+        Eq(PetBehaviorPhase.Idle, brain.Phase, "最后一段自行收尾");
+        Eq(0, quietWalks + quietFlights + standingWalks, "禁行场景零违规");
+        True(quietFrames > 100000 && standingFrames > 100000 && walks > 0 && flights > 0 &&
+            maximum.All(ms => ms > 0) && queuedPats > 0 && sleeps > 0 && wakes > 0 &&
+            drags > 0 && manualFlights > 0 && plays > 0 && modeChanges > 0 && parkingChanges > 0 &&
+            added > 0 && closed > 0 && narrow > 0 && low > 0 && jumps > 0 && moved > 0 &&
+            lines > 0 && blinks > 0, "覆盖不足，检查固定种子或输入分布");
     }
 
     private static void RunCadenceChecks(CharacterManifest manifest)

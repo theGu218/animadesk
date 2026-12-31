@@ -224,8 +224,7 @@ public sealed class AutonomousPetBrain
     private double _flyDuration;
 
     // 上一帧停靠平台的位置（用于检测窗口平移并跟随）
-    private double _prevPerchLeft;
-    private double _prevPerchTopY;
+    private PerchSurface _prevPerch;
 
     // 当前帧世界总工作区包围盒（Step 开始时刷新）
     private double _minX, _minY, _maxX, _maxY;
@@ -235,6 +234,12 @@ public sealed class AutonomousPetBrain
 
     /// <summary>当前行为阶段。</summary>
     public PetBehaviorPhase Phase => _phase;
+
+    // 只读计时快照，单位为毫秒。飞行计时在起飞准备阶段允许为负。
+    internal (double Decision, double Emote, double Activity, double Sit, double YawnCooldown,
+        double Walk, double Fall, double Flight, double FlightDuration) Timers =>
+        (_decisionMs, _emoteMs, _activityMs, _sitMs, _yawnCooldownMs,
+         _walkMs, _fallMs, _flyMs, _flyDuration);
 
     /// <summary>当前朝向（true 朝右）。</summary>
     public bool FacingRight => _facingRight;
@@ -279,19 +284,18 @@ public sealed class AutonomousPetBrain
         var perch = FindById(surfaces, id);
         if (_followUp is { } pending && (perch is null || !CanContinue(pending.Kind, surfaces)))
             CancelRoutine();
-        if (perch is null)
+        if (perch is null || (perch.Value.Kind == SurfaceKind.WindowTop && perch.Value != _prevPerch))
         {
-            _perchedId = null; // 平台已不可用，解除绑定
-            _parked = _parkingMode == ParkingMode.StandInPlace;
-            KeepVisible(world);
+            // 尺寸变更可能与关窗、窗沿突移或净空不足落在同一帧，共用正常跟随和解绑逻辑。
+            SyncPerch(surfaces, id);
+            if (_perchedId == null) KeepVisible(world);
             return;
         }
 
         var s = perch.Value;
         _top = s.TopY - _height * FootRatio;
         _left = ClampCenter(CenterX, s) - _width * 0.5;
-        _prevPerchLeft = s.Left;
-        _prevPerchTopY = s.TopY;
+        _prevPerch = s;
         _vx = 0.0;
         _vy = 0.0;
     }
@@ -355,24 +359,25 @@ public sealed class AutonomousPetBrain
             _vx = _vy = 0; // 手动放下始终忽略甩出速度。
         if (best is not null)
             LandOn(best.Value);
-        else if (standing)
+        else if (standing || gentle)
+            ParkHere(world);
+        else
+            EnterFall(_vx, _vy);
+    }
+
+    private void ParkHere(WorldSnapshot world)
+    {
+        _parked = true;
+        _perchedId = null;
+        KeepVisible(world);
+        if (_parkingMode == ParkingMode.StandInPlace)
         {
-            _parked = true;
-            _perchedId = null;
-            KeepVisible(world);
             _justLanded = _phase == PetBehaviorPhase.Dragged;
             _landImpactVx = _landImpactVy = 0;
             FoldWingsOrIdle();
         }
-        else if (gentle)
-        {
-            _parked = true;
-            _perchedId = null;
-            KeepVisible(world);
-            EnterIdle();
-        }
         else
-            EnterFall(_vx, _vy);
+            EnterIdle();
     }
 
     // 在实际工作区内钳制位置，屏幕之间的空洞不算可用区域。
@@ -381,6 +386,7 @@ public sealed class AutonomousPetBrain
         double nearest = double.MaxValue, x = _left, y = _top;
         foreach (var area in world.WorkAreas)
         {
+            if (!ValidArea(area)) continue;
             double left = Math.Clamp(_left, area.Left, Math.Max(area.Left, area.Right - _width));
             double top = Math.Clamp(_top, area.Top, Math.Max(area.Top, area.Bottom - _height * FootRatio));
             double dx = left - _left, dy = top - _top;
@@ -436,7 +442,7 @@ public sealed class AutonomousPetBrain
     /// <summary>外部或测试直接命令扑翅飞往指定落脚点（进入 Fly）。</summary>
     public void ForceFlyTo(PerchSurface targetSurface, double targetCenterX)
     {
-        if (_phase != PetBehaviorPhase.Dragged)
+        if (_phase != PetBehaviorPhase.Dragged && double.IsFinite(targetCenterX) && ValidSurface(targetSurface))
             StartFly(targetSurface, targetCenterX);
     }
 
@@ -473,14 +479,15 @@ public sealed class AutonomousPetBrain
     }
 
     // 窗口先收到交互，再推进上一帧，最后才由 Step 发出新动作。
-    // 已被打断的蜷尾或起身要停在屏幕上的那一格，尤其不能在最后一格抢先触发完成事件。
+    // 反向过渡从屏幕上的那一格接续，不能让取消的动作在最后一格抢先触发完成事件。
     internal bool ShouldAdvanceTimeline(PetActionState playing) => playing switch
     {
         PetActionState.RunLeft or PetActionState.RunRight => false, // 步态按路程推进
-        PetActionState.CurlUp or PetActionState.Wake =>
-            (_phase == PetBehaviorPhase.Sleep && _sleepStage == playing) ||
-            (_phase == PetBehaviorPhase.Emote && _emoteState == playing),
-        _ => true
+        PetActionState.Fly => !(_phase == PetBehaviorPhase.Emote && _emoteState == PetActionState.Land),
+        PetActionState.Idle or PetActionState.Blink or PetActionState.DragHover or PetActionState.SitDangle => true,
+        _ => (_phase == PetBehaviorPhase.Sleep && _sleepStage == playing) ||
+             (_phase == PetBehaviorPhase.Activity && _activityState == playing) ||
+             (_phase == PetBehaviorPhase.Emote && _emoteState == playing)
     };
 
     /// <summary>
@@ -539,7 +546,7 @@ public sealed class AutonomousPetBrain
                 // 视频收势时固定被打断的相位，由强度决定回到起点还是前进到终点。
                 if (daily && !(_lastDaily == DailyGesture.BodyStretch && _queuedDaily != null))
                     _dailyElapsed += dtMs;
-                _emoteMs -= dtMs;
+                _emoteMs = Math.Max(0, _emoteMs - dtMs);
                 if (daily && !CanPlayDaily)
                     EnterIdle();
                 else if (_emoteMs <= 0.0)
@@ -549,13 +556,14 @@ public sealed class AutonomousPetBrain
                 }
                 break;
             case PetBehaviorPhase.Fly:
-                StepFly(dtMs, surfaces, world.WorkAreas);
+                StepFly(dtMs, surfaces, world);
                 break;
             case PetBehaviorPhase.Fall:
-                StepFall(dtMs, dt, surfaces);
+                if (surfaces.Count == 0) ParkHere(world);
+                else StepFall(dtMs, dt, surfaces);
                 break;
             case PetBehaviorPhase.WingCatch:
-                StepWingCatch(dt, surfaces);
+                StepWingCatch(dt, surfaces, world);
                 break;
             case PetBehaviorPhase.Dragged:
                 break; // 位置由 UpdateDrag 驱动，大脑不做物理推进
@@ -565,13 +573,13 @@ public sealed class AutonomousPetBrain
                 break; // 安静深呼吸，绝不自主动作
             case PetBehaviorPhase.Sit:
                 if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
-                _sitMs -= dtMs;
+                _sitMs = Math.Max(0, _sitMs - dtMs);
                 if (_sitMs <= 0.0)
                     EnterIdle(); // 晃腿结束，回到待机重新决策
                 break;
             case PetBehaviorPhase.Activity:
                 if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
-                if (!HoldingPose) _activityMs -= dtMs;
+                if (!HoldingPose) _activityMs = Math.Max(0, _activityMs - dtMs);
                 if (_activityMs <= 0.0)
                     FinishActivity();
                 break;
@@ -607,6 +615,7 @@ public sealed class AutonomousPetBrain
 
         if (desired is PetActionState anim && anim != _currentAnim)
         {
+            HoldingPose = false; // 播放器切换动作时也会取消摸头和等待中的安全帧。
             _currentAnim = anim;
             return MakeResult(anim, true);
         }
@@ -670,7 +679,7 @@ public sealed class AutonomousPetBrain
     private void StepIdle(double dtMs, List<PerchSurface> surfaces)
     {
         if (_followUp != null && _seatProgress > 0) return;
-        _decisionMs -= dtMs;
+        _decisionMs = Math.Max(0, _decisionMs - dtMs);
         if (_decisionMs > 0.0)
             return;
 
@@ -876,6 +885,7 @@ public sealed class AutonomousPetBrain
                 if (next is not null)
                 {
                     TransferPerch(next.Value); // 无缝跨屏衔接，继续走向另一块屏的目标点
+                    _walkTargetX = Math.Max(_walkTargetX, next.Value.Left);
                     _left = newCenter - _width * 0.5;
                     handled = true;
                 }
@@ -892,6 +902,7 @@ public sealed class AutonomousPetBrain
                 if (next is not null)
                 {
                     TransferPerch(next.Value);
+                    _walkTargetX = Math.Min(_walkTargetX, next.Value.Right);
                     _left = newCenter - _width * 0.5;
                     handled = true;
                 }
@@ -933,8 +944,7 @@ public sealed class AutonomousPetBrain
         _vx *= Math.Exp(-1.2 * dt); // 轻微水平阻尼
 
         double prevFoot = FootY;
-        _left += _vx * dt;
-        _top += _vy * dt;
+        MoveFalling(dt);
         double newFoot = FootY;
 
         if (TryCrossLand(surfaces, prevFoot, newFoot))
@@ -945,51 +955,69 @@ public sealed class AutonomousPetBrain
             _phase = PetBehaviorPhase.WingCatch;
     }
 
-    private void StepWingCatch(double dt, List<PerchSurface> surfaces)
+    private void MoveFalling(double dt)
+    {
+        // 拖动时允许跟手越界。松手后的惯性不能把角色推到虚拟桌面之外。
+        double x = CenterX + _vx * dt;
+        double y = _top + _vy * dt;
+        if (x < _minX || x > _maxX) _vx = 0;
+        if (y < _minY) _vy = 0;
+        _left = Math.Clamp(x, _minX, _maxX) - _width / 2;
+        _top = Math.Max(y, _minY);
+    }
+
+    private void StepWingCatch(double dt, List<PerchSurface> surfaces, WorldSnapshot world)
     {
         // 竖直速度柔和缓冲至温柔滑翔下降。
         _vy += (GlideVy - _vy) * Math.Min(1.0, dt * 5.0);
 
         // 水平轻柔靠拢下方最近的安全平台；正下方有平台则直降，被拖出双屏则飞向最近地面。
-        var safe = FindSafeLanding(surfaces, CenterX);
+        if (FindSafeFloor(surfaces, CenterX) is not { } safe)
+        {
+            ParkHere(world);
+            return;
+        }
         double targetX = CenterInSurface(CenterX, safe) ? CenterX : ClampCenter(CenterX, safe);
         double desiredVx = Math.Clamp((targetX - CenterX) * 2.5, -420.0, 420.0);
         _vx += (desiredVx - _vx) * Math.Min(1.0, dt * 4.0);
 
         double prevFoot = FootY;
-        _left += _vx * dt;
-        _top += _vy * dt;
-        double newFoot = FootY;
-
-        if (TryCrossLand(surfaces, prevFoot, newFoot))
-            return;
-
-        // 终极兜底：已低于总工作区底边仍未落地，强制稳落在最近安全地面，绝不无限下坠。
-        if (newFoot >= _maxY + 40.0)
-        {
-            _left = ClampCenter(CenterX, safe) - _width * 0.5;
-            LandOn(safe);
-        }
+        MoveFalling(dt);
+        TryCrossLand(surfaces, prevFoot, FootY);
     }
 
-    private void StepFly(double dtMs, List<PerchSurface> surfaces, IReadOnlyList<ScreenRect> areas)
+    private void StepFly(double dtMs, List<PerchSurface> surfaces, WorldSnapshot world)
     {
         _flyMs += dtMs;
-
-        // 目标窗口消失（或窗口停靠被关闭）：优雅重选安全地面落脚点继续落稳。
-        if (FindById(surfaces, _flyTarget.SurfaceId) is PerchSurface target)
-        {
-            _flyTargetX = ClampCenter(_flyTargetX + target.Left - _flyTarget.Left, target);
-            _flyTarget = target;
-        }
-        else
-        {
-            var ground = FindSafeLanding(surfaces, CenterX);
-            StartFly(ground, CenterX);
-        }
-
         double t = Math.Clamp(_flyMs / _flyDuration, 0.0, 1.0);
         double e = SmoothStep(t);
+
+        // 越接近着陆，目标的移动越会直接反映到这一帧。拒绝由改点造成的半身以上突跳。
+        var destination = FindById(surfaces, _flyTarget.SurfaceId);
+        if (destination is { } target)
+        {
+            double dx = target.Width != _flyTarget.Width && CenterInSurface(_flyTargetX, target)
+                ? 0 : target.Left - _flyTarget.Left;
+            double x = ClampCenter(_flyTargetX + dx, target);
+            if (Math.Abs(x - _flyTargetX) * e > _width / 2 ||
+                Math.Abs(target.TopY - _flyTarget.TopY) * e > _height / 2)
+                destination = null;
+            else
+            {
+                _flyTargetX = x;
+                _flyTarget = target;
+            }
+        }
+        if (destination is null)
+        {
+            // 只改道一次。没有地面或改道后地面也消失时，不追逐临时窗沿或绑定虚构平台。
+            if (_flyTarget.Kind == SurfaceKind.WindowTop && FindSafeFloor(surfaces, CenterX) is { } ground)
+                StartFly(ground, CenterX);
+            else
+                ParkHere(world);
+            return;
+        }
+
         double cx = Lerp(_flyStartX, _flyTargetX, e);
         // 位移只做平滑插值。轻微起伏交给 MotionFeelEngine，避免看起来在反复跳跃。
         double footY = Lerp(_flyStartFootY, _flyTarget.TopY, e);
@@ -998,10 +1026,12 @@ public sealed class AutonomousPetBrain
         // 上下排列的屏幕不在同一水平走廊中，不能用下方屏幕的顶边约束上屏。
         double clearance = _height * FootRatio;
         footY = Math.Max(footY, _minY + clearance);
+        var areas = world.WorkAreas;
         if (areas.Count > 1)
         {
             foreach (var area in areas)
             {
+                if (!ValidArea(area)) continue;
                 if (area.Top + clearance <= footY) continue;
                 bool fromHere = area.ContainsPoint(_flyStartX, _flyStartFootY);
                 bool toHere = area.ContainsPoint(_flyTargetX, _flyTarget.TopY);
@@ -1063,12 +1093,20 @@ public sealed class AutonomousPetBrain
 
         if (s.Kind == SurfaceKind.WindowTop)
         {
-            // 窗口平移跟随：相对上一帧移动 (dx, dy) 时同步移动桌宠。
-            double dx = s.Left - _prevPerchLeft;
+            // 采集的是最长可见片段。裁切或缩放后脚下仍有支撑时，保留原来的横坐标。
+            double dx = s.Width != _prevPerch.Width && CenterInSurface(CenterX, s)
+                ? 0 : s.Left - _prevPerch.Left;
+            // 单次采样跳过两个身位，或原支点已被裁掉，按失去窗沿处理。
+            // 先判定再移动，否则解绑会把已经越出屏幕的位置当作停放点。
+            if (Math.Abs(dx) > 2 * _width || Math.Abs(s.TopY - _prevPerch.TopY) > 2 * _height ||
+                !CenterInSurface(CenterX + dx, s))
+            {
+                ReleasePerch();
+                return;
+            }
             _left += dx;
             if (_phase == PetBehaviorPhase.Walk)
                 _walkTargetX = ClampCenter(_walkTargetX + dx, s);
-            _top += s.TopY - _prevPerchTopY;
         }
 
         // 中心滑出平台且无紧邻接续地面 -> 失足下坠。
@@ -1081,6 +1119,11 @@ public sealed class AutonomousPetBrain
                 ReleasePerch();
                 return;
             }
+            // StepWalk 已把落脚点交给下一屏。中心尚在允许的小缝内时继续走，
+            // 不要每帧转回上一屏并钳回原边界，否则一步不足跨过缝隙时永远走不完。
+            if (_phase == PetBehaviorPhase.Walk && s.Kind == SurfaceKind.TaskbarFloor &&
+                dir == -_walkDir && (dir > 0 ? CenterX <= cont.Value.Left : CenterX >= cont.Value.Right))
+                return;
             TransferPerch(cont.Value);
             s = cont.Value;
         }
@@ -1088,8 +1131,7 @@ public sealed class AutonomousPetBrain
         // 脚底紧贴平台顶面并钳制水平中心在平台内。
         _top = s.TopY - _height * FootRatio;
         _left = ClampCenter(CenterX, s) - _width * 0.5;
-        _prevPerchLeft = s.Left;
-        _prevPerchTopY = s.TopY;
+        _prevPerch = s;
         _vx = 0.0;
         _vy = 0.0;
     }
@@ -1115,6 +1157,7 @@ public sealed class AutonomousPetBrain
     private void EnterFall(double vx, double vy)
     {
         LeaveSeat();
+        _justLanded = false;
         _phase = PetBehaviorPhase.Fall;
         _perchedId = null;
         _fallMs = 0.0;
@@ -1160,7 +1203,7 @@ public sealed class AutonomousPetBrain
             // 坐姿裙面至鞋底约占带透明边距窗口高度的 18%，底边空间不足时缩短下移量。
             foreach (var area in world.WorkAreas)
             {
-                if (!area.ContainsPoint(CenterX, edge.TopY)) continue;
+                if (!ValidArea(area) || !area.ContainsPoint(CenterX, edge.TopY)) continue;
                 // 平台跨过站姿阈值时，抵消鞋底锚点的变化。至少保证头顶完整可见。
                 double depth = _height * SeatDepth;
                 double target = depth * SmoothStep(_seatProgress) - (NeedsSeat ? depth : 0);
@@ -1255,6 +1298,7 @@ public sealed class AutonomousPetBrain
     {
         CancelRoutine();
         LeaveSeat();
+        _justLanded = false;
         _parked = false;
         targetX = ClampCenter(targetX, target);
         _flyTarget = target;
@@ -1284,8 +1328,7 @@ public sealed class AutonomousPetBrain
         }
         _perchedId = s.SurfaceId;
         _top = s.TopY - _height * FootRatio;
-        _prevPerchLeft = s.Left;
-        _prevPerchTopY = s.TopY;
+        _prevPerch = s;
     }
 
     private void LandOn(PerchSurface s)
@@ -1305,7 +1348,8 @@ public sealed class AutonomousPetBrain
     private void FoldWingsOrIdle()
     {
         if (!NeedsSeat && _currentAnim == PetActionState.Fly && _availableAnimations?.Contains(PetActionState.Land) == true)
-            EnterEmote(PetActionState.Land, 1000); // 含滑入段最长 995ms，播完由回调提前结束。
+            // 松手后第一拍只发出请求，下一拍才开始正常推进最长 995ms 的收翅。
+            EnterEmote(PetActionState.Land, 1000 + MaxStepMs);
         else
             EnterIdle();
     }
@@ -1415,15 +1459,14 @@ public sealed class AutonomousPetBrain
         _parkingMode = mode;
         if (_phase == PetBehaviorPhase.Dragged) return;
 
-        bool sleeping = _phase == PetBehaviorPhase.Sleep;
+        var previous = _phase;
+        bool keepSleep = previous == PetBehaviorPhase.Sleep ||
+            (previous == PetBehaviorPhase.Emote && _emoteState == PetActionState.Wake);
         LeaveSeat();
         _vx = _vy = 0;
         EndDrag(world, windowPerchEnabled);
-        if (sleeping)
-        {
-            // 切换停放方式不重播入睡动作。
-            _phase = PetBehaviorPhase.Sleep;
-        }
+        // 重新判断支撑点时保留入睡和起身的播放进度，醒来后仍能挥手。
+        if (keepSleep) _phase = previous;
     }
 
     private static (int Min, int Max) PresetRange(ActivityFrequency frequency) => frequency switch
@@ -1482,6 +1525,13 @@ public sealed class AutonomousPetBrain
     private static double SanitizePositive(double v, double fallback)
         => double.IsNaN(v) || double.IsInfinity(v) || v <= 0.0 ? fallback : v;
 
+    private static bool ValidArea(ScreenRect area) =>
+        double.IsFinite(area.Right - area.Left) && double.IsFinite(area.Bottom - area.Top) &&
+        area.Right > area.Left && area.Bottom > area.Top;
+
+    private static bool ValidSurface(PerchSurface s) =>
+        double.IsFinite(s.Right - s.Left) && s.Right >= s.Left && double.IsFinite(s.TopY);
+
     private List<PerchSurface> AvailableSurfaces(WorldSnapshot world, bool windowPerchEnabled)
     {
         _seatedEdges.Clear();
@@ -1490,7 +1540,7 @@ public sealed class AutonomousPetBrain
         {
             if (!windowPerchEnabled && s.Kind != SurfaceKind.TaskbarFloor)
                 continue;
-            if (double.IsNaN(s.Left) || double.IsNaN(s.Right) || double.IsNaN(s.TopY) || s.Right < s.Left)
+            if (!ValidSurface(s))
                 continue;
             // DPI 或角色缩放发生变化时，上一份快照中的窗沿可能已不够高。
             if (s.Kind == SurfaceKind.WindowTop && world.WorkAreas.Count > 0)
@@ -1499,6 +1549,7 @@ public sealed class AutonomousPetBrain
                 double bottom = double.PositiveInfinity;
                 foreach (var area in world.WorkAreas)
                 {
+                    if (!ValidArea(area)) continue;
                     if (s.Left >= area.Right || s.Right <= area.Left || s.TopY < area.Top || s.TopY >= area.Bottom)
                         continue;
                     room = Math.Min(room, s.TopY - area.Top);
@@ -1574,11 +1625,17 @@ public sealed class AutonomousPetBrain
                 return true;
             }
         }
+        // 两屏之间的空隙可能没有正下方的平台。自由落体和滑翔都要在越过底边的当帧接住。
+        if (newFoot >= _maxY && FindSafeFloor(surfaces, CenterX) is { } floor)
+        {
+            LandOn(floor);
+            return true;
+        }
         return false;
     }
 
-    // 找水平中心正下方或最近的安全地面；无任何平台时用工作区底边兜底。
-    private PerchSurface FindSafeLanding(List<PerchSurface> surfaces, double cx)
+    // 只把实际存在的地面当作改道目标。
+    private static PerchSurface? FindSafeFloor(List<PerchSurface> surfaces, double cx)
     {
         var floors = new List<PerchSurface>();
         foreach (var s in surfaces)
@@ -1589,12 +1646,7 @@ public sealed class AutonomousPetBrain
             if (CenterInSurface(cx, f))
                 return f;
 
-        if (floors.Count > 0)
-            return floors.OrderBy(f => DistToRange(cx, f.Left, f.Right)).First();
-        if (surfaces.Count > 0)
-            return surfaces.OrderBy(s => DistToRange(cx, s.Left, s.Right)).First();
-
-        return new PerchSurface(long.MinValue, SurfaceKind.TaskbarFloor, _minX, _maxX, _maxY);
+        return floors.Count == 0 ? null : floors.OrderBy(f => DistToRange(cx, f.Left, f.Right)).First();
     }
 
     private static double DistToRange(double x, double left, double right)
@@ -1605,6 +1657,7 @@ public sealed class AutonomousPetBrain
         double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
         foreach (var w in world.WorkAreas)
         {
+            if (!ValidArea(w)) continue;
             minX = Math.Min(minX, w.Left);
             minY = Math.Min(minY, w.Top);
             maxX = Math.Max(maxX, w.Right);

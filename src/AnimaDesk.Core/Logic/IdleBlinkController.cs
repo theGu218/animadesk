@@ -15,6 +15,7 @@ public sealed class IdleBlinkController
     private readonly Random _random;
 
     private double _remainingMs;       // 距下一次眨眼剩余的毫秒数
+    internal double RemainingMs => _remainingMs;
     private bool _awaitingSecondBlink; // 是否正在等待连眨的第二下（连眨最多 2 次）
 
     /// <summary>
@@ -58,7 +59,7 @@ public sealed class IdleBlinkController
         if (!canBlink)
         {
             if (_awaitingSecondBlink)
-                _remainingMs -= deltaMs;
+                _remainingMs = Math.Max(0, _remainingMs - deltaMs);
             return false;
         }
 
