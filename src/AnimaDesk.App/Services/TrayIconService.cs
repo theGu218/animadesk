@@ -10,15 +10,20 @@ namespace AnimaDesk.App.Services;
 /// </summary>
 internal sealed class TrayIconService : IDisposable
 {
-    internal static readonly (ParkingMode Mode, string Label)[] ParkingOptions =
+    internal static readonly (ParkingChoice Mode, string Label)[] ParkingOptions =
     [
-        (ParkingMode.FreeHover, "自由悬停"),
-        (ParkingMode.StandInPlace, "原地站立")
+        (ParkingChoice.Hover, "自由悬停"),
+        (ParkingChoice.Stand, "原地站立"),
+        (ParkingChoice.Nearby, "附近活动")
     ];
-    internal static string FlightLabel(ParkingMode mode) => mode == ParkingMode.StandInPlace
-        ? "原地站立时允许自主飞行" : "自由悬停时允许自主飞行";
+    internal static string FlightLabel(ParkingChoice mode) => mode switch
+    {
+        ParkingChoice.Nearby => "允许在附近展翅换高度",
+        ParkingChoice.Stand => "原地站立时允许自主飞行",
+        _ => "自由悬停时允许自主飞行"
+    };
 
-    private readonly Dictionary<ParkingMode, Forms.ToolStripMenuItem> _parkingModes = new();
+    private readonly Dictionary<ParkingChoice, Forms.ToolStripMenuItem> _parkingModes = new();
 
     private static readonly (ActivityFrequency Frequency, string Name, string Time)[] Presets =
     [
@@ -63,7 +68,7 @@ internal sealed class TrayIconService : IDisposable
     public event Action? SettingsRequested;
     public event Action? ToggleSleepRequested;
     public event Action<CompanionMode>? ModeChanged;
-    public event Action<ParkingMode>? ParkingChanged;
+    public event Action<ParkingChoice>? ParkingChanged;
     public event Action<ActivityFrequency>? FrequencyChanged;
     public event Action<bool>? ClickThroughToggled;
     public event Action<double>? ScaleSelected;
@@ -164,7 +169,7 @@ internal sealed class TrayIconService : IDisposable
             item.Checked = frequency == settings.Frequency;
         _frequencies[ActivityFrequency.Custom].Text = CustomFrequencyLabel(settings);
         foreach (var (mode, item) in _parkingModes)
-            item.Checked = mode == settings.Parking;
+            item.Checked = mode == settings.Choice;
         _clickThroughItem.Checked = settings.ClickThroughEnabled;
 
         _scaleSmallItem.Checked = Math.Abs(settings.Scale - 0.75) < 0.05;

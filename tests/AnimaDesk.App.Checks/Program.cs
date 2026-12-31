@@ -928,6 +928,46 @@ internal static partial class Program
                 control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             }
             Preview(panel, "behavior");
+            var parking = context.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "停放模式");
+            var near = parking.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header.ToString() == "附近活动");
+            Check(near != null, "附近活动缺少右键入口");
+            near!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var trayParking = trayMenu.Items.OfType<Forms.ToolStripMenuItem>().Single(i => i.Text == "停放模式");
+            var trayNear = trayParking.DropDownItems.OfType<Forms.ToolStripMenuItem>().Single(i => i.Text == "附近活动");
+            Check(Find<RadioButton>("Nearby").IsChecked == true && trayNear.Checked && near.IsChecked,
+                "附近活动三处入口同步");
+            Check(store.Load().ActiveFlightPreference && !cfg.AllowStandingFlight, "附近活动默认可飞，不改变原地偏好");
+            var home = brain.Body;
+            var savedHome = store.Load();
+            Invoke("FlyElsewhere");
+            var localWorld = Field<WorldSnapshot>(pet, "_lastWorld");
+            for (int i = 0; i < 80; i++)
+            {
+                var step = brain.Step(50, localWorld, CompanionMode.Quiet, true, false, slicer.AvailableAnimations);
+                Invoke("MoveIfNeeded", step.Left, step.Top);
+            }
+            Check(Math.Abs(brain.Body.Top - home.Top) > 20, "附近活动手动换高度");
+            Invoke("SavePosition");
+            var savedAway = store.Load();
+            Check(savedAway.LastLeft == savedHome.LastLeft && savedAway.LastTop == savedHome.LastTop,
+                "外出时保存不能覆盖常驻点");
+            Check(Find<CheckBox>("Perch").IsChecked == false && !Find<CheckBox>("Perch").IsEnabled &&
+                store.Load().WindowPerchEnabled, "附近活动临时停用窗沿，不覆盖原开关");
+            Preview(panel, "nearby");
+            Click("Flight");
+            Check(!store.Load().ActiveFlightPreference && cfg.AllowRandomFlight, "附近活动的飞行单独保存");
+            Click("Hover");
+            Check(!trayNear.Checked && !near.IsChecked && store.Load().ActiveFlightPreference, "切回自由悬停");
+            trayNear.PerformClick();
+            Check(near.IsChecked && Find<CheckBox>("Flight").IsChecked == false, "托盘切回附近活动保留禁飞偏好");
+            Click("Stand");
+            Click("Nearby");
+            Check(trayNear.Checked && near.IsChecked && !store.Load().ActiveFlightPreference, "面板切回附近活动");
+            Click("ResetPage");
+            Click("Nearby");
+            Check(store.Load().ActiveFlightPreference && Find<CheckBox>("Flight").IsChecked == true, "重置恢复附近飞行");
+            Console.WriteLine("附近活动三入口、独立飞行偏好、暂停停靠、外出保存和重新启动回家通过");
+            Click("Hover");
             Click("Custom");
             var min = Find<TextBox>("MinSeconds");
             var max = Find<TextBox>("MaxSeconds");
@@ -992,6 +1032,22 @@ internal static partial class Program
             open.PerformClick();
             Flush();
             Check(app.Windows.OfType<Window>().Count(w => w != panel && w != pet && w.IsVisible) == 1, "关闭后可以重开");
+            // 关闭主窗会结束整个 WPF 应用，重新打开常驻点的检查放在最后。
+            var reopened = new MainWindow(model, Path.Combine(folder, model.Spritesheet), savedAway, store)
+                { Opacity = 0, ShowActivated = false };
+            try
+            {
+                reopened.Show();
+                Flush();
+                var restored = Field<AutonomousPetBrain>(reopened, "_brain").Body;
+                Check(Math.Abs(restored.Left - home.Left) < 2 && Math.Abs(restored.Top - home.Top) < 2,
+                    "重启回到原常驻点");
+            }
+            finally
+            {
+                reopened.CleanupBeforeExit();
+                reopened.Close();
+            }
             Console.WriteLine("设置中心独立窗口、菜单同步、输入校验、行为偏好、穿透恢复、分页重置通过");
         }
         finally

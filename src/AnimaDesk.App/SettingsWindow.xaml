@@ -127,16 +127,17 @@
                     <TextBlock x:Name="Summary" Margin="0,6,0,20" Style="{StaticResource Hint}"/>
                     <StackPanel x:Name="Behavior">
                         <DockPanel>
-                            <UniformGrid Columns="2" Width="274" DockPanel.Dock="Right">
+                            <UniformGrid Columns="2" Width="300" DockPanel.Dock="Right">
                                 <RadioButton x:Name="Lively" GroupName="Mode" Content="活泼自由"/>
                                 <RadioButton x:Name="Quiet" GroupName="Mode" Content="安静陪伴"/>
                             </UniformGrid>
                             <TextBlock Text="陪伴模式" VerticalAlignment="Center"/>
                         </DockPanel>
                         <DockPanel Margin="0,11,0,0">
-                            <UniformGrid Columns="2" Width="274" DockPanel.Dock="Right">
+                            <UniformGrid Columns="3" Width="300" DockPanel.Dock="Right">
                                 <RadioButton x:Name="Hover" GroupName="Parking" Content="自由悬停"/>
                                 <RadioButton x:Name="Stand" GroupName="Parking" Content="原地站立"/>
+                                <RadioButton x:Name="Nearby" GroupName="Parking" Content="附近活动"/>
                             </UniformGrid>
                             <TextBlock Text="停放方式" VerticalAlignment="Center"/>
                         </DockPanel>

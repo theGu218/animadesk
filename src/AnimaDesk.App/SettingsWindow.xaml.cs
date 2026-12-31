@@ -54,7 +54,7 @@ internal partial class SettingsWindow : Window
     private void UpdateSummary()
     {
         var mode = _settings.Mode == CompanionMode.Lively ? "活泼自由" : "安静陪伴";
-        var parking = _settings.Parking == ParkingMode.FreeHover ? "自由悬停" : "原地站立";
+        var parking = TrayIconService.ParkingOptions.Single(p => p.Mode == _settings.Choice).Label;
         Summary.Text = GeneralTab.IsChecked == true ? "调整桌宠的大小和鼠标互动方式。" :
             $"{mode}   ·   {parking}   ·   {_frequencies[_settings.Frequency].Content}";
     }
@@ -83,9 +83,10 @@ internal partial class SettingsWindow : Window
             var s = _settings;
             bool lively = s.Mode == CompanionMode.Lively;
             bool standing = s.Parking == ParkingMode.StandInPlace;
+            bool nearby = s.Choice == ParkingChoice.Nearby;
             bool custom = s.Frequency == ActivityFrequency.Custom;
             (lively ? Lively : Quiet).IsChecked = true;
-            (standing ? Stand : Hover).IsChecked = true;
+            (nearby ? Nearby : standing ? Stand : Hover).IsChecked = true;
             _frequencies[s.Frequency].IsChecked = true;
             // 保留正在输入的无效草稿，其他控制项同步时不重置光标。
             if (!custom || RangeBox.Visibility != Visibility.Visible)
@@ -98,11 +99,14 @@ internal partial class SettingsWindow : Window
             Duration.Text = TrayIconService.IntervalLabel(s);
             WaitHint.Text = custom ? "等待 2～120 秒，两个值相同即为固定间隔。从动作结束时计时。" :
                 "每次动作结束后再等待这段时间。读书、写代码和睡觉不会被打断。";
-            Perch.IsChecked = s.WindowPerchEnabled;
-            Flight.Content = TrayIconService.FlightLabel(s.Parking);
+            Perch.IsChecked = !nearby && s.WindowPerchEnabled;
+            Perch.IsEnabled = !nearby;
+            Perch.Content = nearby ? "允许停在窗口上沿（附近活动时暂停）" : "允许停在窗口上沿";
+            Flight.Content = TrayIconService.FlightLabel(s.Choice);
             Flight.IsChecked = s.ActiveFlightPreference;
             Flight.IsEnabled = lively;
             FlightHint.Text = !lively ? "安静陪伴时不会主动走动或起飞。切回活泼自由后，沿用这里的选择。" :
+                nearby ? "她会在约四分之一屏内散步，走累了就回到放下的位置。重新拖放可更换常驻点。" :
                 standing ? (s.AllowStandingFlight ? "放下后站稳，有时会飞去别处，不会自己散步。" : "放在哪儿就站在哪儿，仍可手动让她飞走。") :
                 s.AllowRandomFlight ? "她会沿平台散步。在空中悬停一轮后，也可能飞去别处。" :
                 "她会沿平台散步。放在空中时会留在原处振翅。";

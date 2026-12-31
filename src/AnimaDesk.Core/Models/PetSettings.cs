@@ -4,6 +4,9 @@ public enum ActivityFrequency { Relaxed, Moderate, Energetic, VeryEnergetic, Cus
 
 public enum ParkingMode { FreeHover, StandInPlace }
 
+// 复用原地站立的收翅和拖放规则，旧设置仍按原来的两种停放方式加载。
+internal enum ParkingChoice { Hover, Stand, Nearby }
+
 /// <summary>
 /// 用户的本地桌宠偏好设置（保存在 %APPDATA%\AnimaDesk\settings.json，不进入代码仓库）。
 /// </summary>
@@ -23,6 +26,20 @@ public sealed class PetSettings
 
     [System.Text.Json.Serialization.JsonInclude]
     internal bool RoamNearby { get; set; }
+
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool AllowNearbyFlight { get; set; } = true;
+
+    internal ParkingChoice Choice
+    {
+        get => Parking == ParkingMode.FreeHover ? ParkingChoice.Hover :
+            RoamNearby ? ParkingChoice.Nearby : ParkingChoice.Stand;
+        set
+        {
+            Parking = value == ParkingChoice.Hover ? ParkingMode.FreeHover : ParkingMode.StandInPlace;
+            RoamNearby = value == ParkingChoice.Nearby;
+        }
+    }
 
     /// <summary>原地动作与自主移动的决策间隔，独立于陪伴模式。</summary>
     public ActivityFrequency Frequency { get; set; } = ActivityFrequency.Moderate;
@@ -69,10 +86,16 @@ public sealed class PetSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ActiveFlightPreference
     {
-        get => Parking == ParkingMode.StandInPlace ? AllowStandingFlight : AllowRandomFlight;
+        get => Choice switch
+        {
+            ParkingChoice.Nearby => AllowNearbyFlight,
+            ParkingChoice.Stand => AllowStandingFlight,
+            _ => AllowRandomFlight
+        };
         set
         {
-            if (Parking == ParkingMode.StandInPlace) AllowStandingFlight = value;
+            if (Choice == ParkingChoice.Nearby) AllowNearbyFlight = value;
+            else if (Parking == ParkingMode.StandInPlace) AllowStandingFlight = value;
             else AllowRandomFlight = value;
         }
     }
@@ -95,6 +118,7 @@ public sealed class PetSettings
             Mode = CompanionMode.Lively;
         if (!Enum.IsDefined(Parking))
             Parking = ParkingMode.FreeHover;
+        if (Parking == ParkingMode.FreeHover) RoamNearby = false;
         if (!Enum.IsDefined(Frequency))
             Frequency = ActivityFrequency.Moderate;
         if (!ValidIdleRange(CustomIdleMinSeconds, CustomIdleMaxSeconds))

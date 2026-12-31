@@ -68,7 +68,7 @@ public partial class MainWindow : Window
     private readonly MenuItem _menuLively;
     private readonly MenuItem _menuQuiet;
     private readonly Dictionary<ActivityFrequency, MenuItem> _frequencies = new();
-    private readonly Dictionary<ParkingMode, MenuItem> _parkingModes = new();
+    private readonly Dictionary<ParkingChoice, MenuItem> _parkingModes = new();
     private readonly MenuItem _menuFly = new() { Header = "展翅飞去别处" };
     private readonly MenuItem _dailyMenu = new() { Header = "日常小动作" };
     private bool HasDragonRig => _manifest.Id == "gpt-dragon" &&
@@ -882,6 +882,12 @@ public partial class MainWindow : Window
         if (_brain.Phase == PetBehaviorPhase.Sleep)
             _brain.WakeUp();
 
+        if (_settings.Choice == ParkingChoice.Nearby)
+        {
+            if (_brain.TryNearbyFlight()) ResetIdleEffects();
+            SyncMenus();
+            return;
+        }
         CaptureWorld();
         var body = _brain.Body;
         var screen = System.Windows.Forms.Screen.FromHandle(_selfHwnd).WorkingArea;
@@ -951,7 +957,7 @@ public partial class MainWindow : Window
             item.IsChecked = frequency == _settings.Frequency;
         _frequencies[ActivityFrequency.Custom].Header = TrayIconService.CustomFrequencyLabel(_settings);
         foreach (var (mode, item) in _parkingModes)
-            item.IsChecked = mode == _settings.Parking;
+            item.IsChecked = mode == _settings.Choice;
         _panel?.Sync(_saveFailed);
         _menuScaleSmall.IsChecked = Math.Abs(_settings.Scale - 0.75) < 0.05;
         _menuScaleMedium.IsChecked = Math.Abs(_settings.Scale - 1.0) < 0.05;
@@ -976,8 +982,9 @@ public partial class MainWindow : Window
         panel.Closed += (_, _) => _panel = null;
         panel.Lively.Click += (_, _) => SetCompanionMode(CompanionMode.Lively);
         panel.Quiet.Click += (_, _) => SetCompanionMode(CompanionMode.Quiet);
-        panel.Hover.Click += (_, _) => SetParkingMode(ParkingMode.FreeHover);
-        panel.Stand.Click += (_, _) => SetParkingMode(ParkingMode.StandInPlace);
+        panel.Hover.Click += (_, _) => SetParkingMode(ParkingChoice.Hover);
+        panel.Stand.Click += (_, _) => SetParkingMode(ParkingChoice.Stand);
+        panel.Nearby.Click += (_, _) => SetParkingMode(ParkingChoice.Nearby);
         panel.Perch.Click += (_, _) => SetWindowPerch(panel.Perch.IsChecked == true);
         panel.Flight.Click += (_, _) => SetRandomFlight(panel.Flight.IsChecked == true);
         panel.Gaze.Click += (_, _) => SetGazeFollow(panel.Gaze.IsChecked == true);
@@ -1029,10 +1036,11 @@ public partial class MainWindow : Window
             _settings.Mode = defaults.Mode;
             _settings.AllowRandomFlight = defaults.AllowRandomFlight;
             _settings.AllowStandingFlight = defaults.AllowStandingFlight;
+            _settings.AllowNearbyFlight = defaults.AllowNearbyFlight;
             _settings.WindowPerchEnabled = defaults.WindowPerchEnabled;
-            if (_settings.Parking != defaults.Parking)
+            if (_settings.Choice != defaults.Choice)
             {
-                SetParkingMode(defaults.Parking);
+                SetParkingMode(defaults.Choice);
                 return;
             }
         }
@@ -1040,14 +1048,14 @@ public partial class MainWindow : Window
         SyncMenus();
     }
 
-    private void SetParkingMode(ParkingMode mode)
+    private void SetParkingMode(ParkingChoice mode)
     {
-        if (mode != _settings.Parking && _brain is not null)
+        if (mode != _settings.Choice && _brain is not null)
         {
             ResetIdleEffects();
             CaptureWorld();
-            _settings.Parking = mode;
-            _brain.SetParkingMode(mode, _lastWorld, _settings.WindowPerchEnabled);
+            _settings.Choice = mode;
+            _brain.SetParkingMode(_settings.Parking, _lastWorld, _settings.WindowPerchEnabled, _settings.RoamNearby);
             MoveIfNeeded(_brain.Body.Left, _brain.Body.Top);
             SavePosition();
         }
@@ -1209,7 +1217,13 @@ public partial class MainWindow : Window
 
     private void SavePosition()
     {
-        if (IsLoaded && PresentationSource.FromVisual(this) is not null)
+        if (_brain?.Nearby is { } area)
+        {
+            double scale = Win32WindowHelper.SystemScale;
+            _settings.LastLeft = area.HomeLeft / scale;
+            _settings.LastTop = area.HomeTop / scale;
+        }
+        else if (IsLoaded && PresentationSource.FromVisual(this) is not null)
         {
             var position = PointToScreen(new WpfPoint());
             double scale = Win32WindowHelper.SystemScale;
