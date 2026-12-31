@@ -401,7 +401,9 @@ public static partial class Program
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
             True(seen.Count >= 12, "应包含新增的四个全身动作");
-            Eq(Enum.GetValues<DailyGesture>().Length, seen.Count, "动作均可被选中（含开心跳）");
+            True(seen.Contains(DailyGesture.Greet), "挥手可被自主选中");
+            True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
+            Eq(Enum.GetValues<DailyGesture>().Length - 1, seen.Count, "除手动专属外的动作均可被选中");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>
@@ -592,7 +594,7 @@ public static partial class Program
 
         Run("短片段：未抽中学习后续时，原有间隔和下一次小动作的随机顺序不变", () =>
         {
-            var b = Ready(floor, .25, .5, 0, .75);
+            var b = Ready(floor, .25, .5, 0, .68); // 14 个日常动作里 .68 落在理袖口（新增挥手后顺移）
             Eq(PetActionState.ReadBook, Advance(b, reading, 3000).RequestedAnimation, "选中单发阅读");
             b.NotifyOneShotCompleted();
             Eq(PetBehaviorPhase.Idle, Advance(b, reading, 1500).Phase, "没有额外动作");
@@ -1226,7 +1228,7 @@ public static partial class Program
             {
                 sim.Brain.WakeUp();
                 sim.Tick();
-                sim.Advance(1499);
+                sim.Advance(3839); // 倒放 96 格蜷尾的最后 1ms
             }
             Eq(stage, sim.Player.CurrentState, "到达指定打断位置");
             sim.Completed.Clear();
@@ -1264,7 +1266,7 @@ public static partial class Program
                 changed.SwitchParking();
                 changed.Tick();
                 if (stage == PetActionState.Wake)
-                    Eq(PetActionState.Wave, changed.Player.CurrentState, "切换停放不吞掉叫醒回应");
+                    Eq(PetActionState.Idle, changed.Player.CurrentState, "切换停放不吞掉起身进度，末格收完回待机");
                 else
                 {
                     changed.Advance(4000);
@@ -1290,11 +1292,14 @@ public static partial class Program
             {
                 var sim = new PetSimulation(manifest, world, edge);
                 sim.Settings.Mode = CompanionMode.Lively;
+                int from = study == PetActionState.ReadBook ? 5950 : 11000;   // 转身末段 / 第二段倾身，均非安全帧
+                int safeAt = study == PetActionState.ReadBook ? 6740 : 11967; // 下一段静读 / 打字的第一个安全帧
+                int safeIndex = study == PetActionState.ReadBook ? 135 : 233;
                 sim.Play(study);
                 sim.Tick();
-                sim.Advance(5950);
+                sim.Advance(from);
                 True(sim.Player.RequestHeadPat() && !sim.Player.Patting, "已申请，仍在等手部动作结束");
-                sim.Advance((study == PetActionState.ReadBook ? 6600 : 7108) - 5950 - 1);
+                sim.Advance(safeAt - from - 1);
                 True(!sim.Player.Patting, "离安全帧还剩 1ms");
                 switch (input)
                 {
@@ -1314,7 +1319,7 @@ public static partial class Program
                 if (input == "安静")
                 {
                     Eq(study, sim.Player.CurrentState, "保留学习内容");
-                    Eq(study == PetActionState.ReadBook ? 71 : 78, sim.Player.CurrentFrameIndex, "在目标安全帧暂停");
+                    Eq(safeIndex, sim.Player.CurrentFrameIndex, "在目标安全帧暂停");
                 }
                 sim.Advance(17000);
                 Eq(input == "哄睡" ? PetBehaviorPhase.Sleep : PetBehaviorPhase.Idle, sim.Brain.Phase, input);
@@ -1852,17 +1857,17 @@ public static partial class Program
                 Eq(state == PetActionState.Idle ? 0 : 1, finished, "只回调一次");
             });
         }
-        Run("翻页中摸头要等剩余 763 毫秒，拖动始终优先", () =>
+        Run("转身段摸头要等落稳 790 毫秒，拖动始终优先", () =>
         {
             var p = new SpriteTimelinePlayer(manifest);
             p.Play(PetActionState.ReadBook);
-            p.Advance(manifest.Animations[PetActionState.ReadBook].Frames.Take(55).Sum(f => f.DurationMs) + 37);
+            p.Advance(5950); // 密帧版：转身末段第 119 帧起，下一安全帧在 6740ms
             True(p.RequestHeadPat(), "排队等待落稳");
-            p.Advance(762);
-            True(!p.Patting && p.CurrentFrameIndex == 70, "翻页没有提前打断");
-            p.Advance(18);
-            True(p.Patting && p.CurrentFrameIndex == 71, "刚进入稳定帧");
-            Near(17, p.PatElapsedMs, .01, "本次 tick 多余时间转给摸头");
+            p.Advance(789);
+            True(!p.Patting && p.CurrentFrameIndex == 134, "转身没有提前打断");
+            p.Advance(2);
+            True(p.Patting && p.CurrentFrameIndex == 135, "刚进入稳定帧");
+            Near(1, p.PatElapsedMs, .01, "本次 tick 多余时间转给摸头");
             p.Play(PetActionState.Fly);
             p.Advance(200);
             True(!p.Patting && p.CurrentState == PetActionState.Fly, "拖起取消");
@@ -1871,9 +1876,9 @@ public static partial class Program
         {
             var p = new SpriteTimelinePlayer(manifest);
             p.Play(PetActionState.Coding);
-            p.Advance(13800);
+            p.Advance(12500); // 密帧版共 13297ms：12500ms 已在合电脑后的反向收尾段，无剩余安全帧
             True(!p.RequestHeadPat() && p.CurrentState == PetActionState.Coding, "结束前保留进度");
-            p.Advance(222);
+            p.Advance(797);
             Eq(PetActionState.Idle, p.CurrentState, "正常结束");
         });
     }
@@ -4396,7 +4401,7 @@ public static partial class Program
             Eq(new SpriteFrameRef("animations/nap.png", 0, 0), player.CurrentFrameRef, "熟睡第一格");
         });
 
-        Run("熟睡叫醒完整播放 curl.png 的 30 格，1500ms 后挥手", () =>
+        Run("熟睡叫醒倒放完整蜷尾图集 96 格（25fps 原速），结束后直接回待机", () =>
         {
             var (brain, player, tick) = StartCurl();
             tick(3840);
@@ -4404,19 +4409,20 @@ public static partial class Program
             Eq(PetActionState.Sleep, player.CurrentState, "已进入熟睡循环");
             var completed = new List<PetActionState>();
             player.OneShotCompleted += completed.Add;
+            var curl = manifest.Animations[PetActionState.CurlUp];
             brain.WakeUp();
             tick(16);
-            for (int i = 0; i < 30; i++)
+            for (int i = 0; i < 96; i++)
             {
-                int cell = i < 10 ? 20 + i : 29 - i; // 先睁眼抬头，再起身
-                Eq(new SpriteFrameRef("animations/curl.png", cell / 6, cell % 6), player.CurrentFrameRef,
-                    $"熟睡叫醒第 {i} 格");
-                tick(49);
-                Eq(i, player.CurrentFrameIndex, "不截短原帧");
+                int cell = 95 - i; // 从熟睡姿势原路倒放
+                Eq(new SpriteFrameRef(curl.Sheet!, cell / 12, cell % 12), player.CurrentFrameRef,
+                    $"熟睡叫醒逆向第 {i} 格");
+                tick(39);
+                Eq(i, player.CurrentFrameIndex, "不截短原帧（40ms/格）");
                 tick(1);
             }
             True(completed.SequenceEqual([PetActionState.Wake]), "完整叫醒仅完成一次");
-            Eq(PetActionState.Wave, player.CurrentState, "挥手回应");
+            Eq(PetActionState.Idle, player.CurrentState, "起身后直接回待机，不再接旧版挥手");
         });
 
         Run("缺少 CurlUp 时直接熟睡，保留完整叫醒入口", () =>
@@ -4452,7 +4458,7 @@ public static partial class Program
         });
 
         foreach (int index in new[] { 0, 5, 48, 90, 95 })
-        Run($"蜷尾第 {index} 格叫醒，原姿倒放到站姿，只完成一次 Wake 再挥手", () =>
+        Run($"蜷尾第 {index} 格叫醒，原姿倒放到站姿，只完成一次 Wake 再回待机", () =>
         {
             var (brain, player, tick) = StartCurl();
             tick(index * 40 + 15);
@@ -4473,10 +4479,10 @@ public static partial class Program
                 tick(1);
             }
             True(completed.SequenceEqual([PetActionState.Wake]), "超时前仅回调 Wake");
-            Eq(PetActionState.Wave, player.CurrentState, "站稳后立即挥手");
+            Eq(PetActionState.Idle, player.CurrentState, "站稳后直接回待机");
+            Eq(PetBehaviorPhase.Idle, brain.Phase, "起身结束回到待机");
             tick(1180);
-            Eq(PetBehaviorPhase.Idle, brain.Phase, "挥手结束回待机");
-            True(completed.SequenceEqual([PetActionState.Wake, PetActionState.Wave]), "不补发蜷尾结束事件");
+            True(completed.SequenceEqual([PetActionState.Wake]), "不补发蜷尾或旧挥手事件");
         });
 
         Run("蜷尾只剩 1ms 时叫醒，慢一拍仍从屏幕末格倒放", () =>
@@ -4496,7 +4502,7 @@ public static partial class Program
             Eq(new SpriteFrameRef("animations/curl-v2.png", 0, 0), player.CurrentFrameRef, "最后站姿保留整格时长");
             tick(1);
             True(completed.SequenceEqual([PetActionState.Wake]), "不补发 CurlUp，不触发安全超时");
-            Eq(PetActionState.Wave, player.CurrentState, "续接挥手");
+            Eq(PetActionState.Idle, player.CurrentState, "起身结束回待机");
         });
 
         Run("蜷尾任意格拖起立即悬停，松手收翅，不补发睡眠事件", () =>
@@ -4731,7 +4737,7 @@ public static partial class Program
             Eq(PetActionState.Idle, min.CurrentState, "无 DragHover 时 Fly 应回退 Idle");
         });
 
-        Run("睡觉完整流程按真实帧播放，醒来后挥手并保持放置点", () =>
+        Run("睡觉完整流程按真实帧播放，醒来沿蜷尾原路起身并保持放置点", () =>
         {
             var curl = PetActionState.CurlUp;
             var wake = PetActionState.Wake;
@@ -4764,11 +4770,11 @@ public static partial class Program
             Eq(PetActionState.Sleep, player.CurrentState, "三次呼吸后仍熟睡");
             b.WakeUp();
             Tick(10);
-            Eq(wake, player.CurrentState, "先抬眼");
-            Tick(1550);
-            Eq(PetActionState.Wave, player.CurrentState, "再挥手");
-            Tick(3000);
-            Eq(PetActionState.Idle, player.CurrentState, "站立");
+            Eq(wake, player.CurrentState, "开始起身（倒放蜷尾图集）");
+            Tick(3829);
+            Eq(wake, player.CurrentState, "3840ms 原速起身内不提前结束");
+            Tick(20);
+            Eq(PetActionState.Idle, player.CurrentState, "起身结束直接回待机，不再接旧挥手");
         });
 
         Run("入睡中途叫醒按原路起身，拖动可立刻打断睡眠", () =>
@@ -4876,7 +4882,7 @@ public static partial class Program
                 var b = NewBrain(new ScriptedRandom());
                 b.SetParkingMode(ParkingMode.StandInPlace, world, true);
                 b.SetFrequency(ActivityFrequency.Energetic);
-                var options = one ? AnimSet(PetActionState.Wave) : AnimSet(PetActionState.Think, PetActionState.Wave);
+                var options = one ? AnimSet(PetActionState.Think) : AnimSet(PetActionState.Think, PetActionState.Review);
                 PetActionState? last = null;
                 for (int round = 0; round < 6; round++)
                 {
@@ -4916,10 +4922,10 @@ public static partial class Program
             var world = new WorldSnapshot(new[] { new ScreenRect(0, 0, 1200, 960) }, new[] { edge });
             var b = NewBrain(new ScriptedRandom());
             LandOn(b, edge, world, true, 415);
-            var set = AnimSet(PetActionState.Wave, PetActionState.RunLeft, PetActionState.RunRight, PetActionState.Fly);
+            var set = AnimSet(PetActionState.Think, PetActionState.RunLeft, PetActionState.RunRight, PetActionState.Fly);
             BehaviorStepResult step = default;
             for (int i = 0; i < 180; i++) step = b.Step(100, world, CompanionMode.Lively, true, true, set);
-            Eq(PetActionState.Wave, step.RequestedAnimation, "不抽不存在的动画也不重新等待");
+            Eq(PetActionState.Think, step.RequestedAnimation, "不抽不存在的动画也不重新等待");
         });
 
         Run("原地站立能按陪伴模式选择阅读或编程，连续两次不重复", () =>

@@ -35,9 +35,9 @@ public sealed class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
-    // 挥手、思考、背手检查仍用旧主图集表情；歪头与开心跳已改为 60fps 网格小动作（DailyGesture）。
+    // 思考、背手检查仍用旧主图集表情；挥手、歪头、开心跳、垂翅委屈已改为 60fps 网格小动作（DailyGesture）。
     private static readonly PetActionState[] Gestures =
-        { PetActionState.Think, PetActionState.Review, PetActionState.Wave };
+        { PetActionState.Think, PetActionState.Review };
 
     private readonly Random _random;
 
@@ -191,14 +191,24 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    private static readonly DailyGesture[] DailyChoices = Enum.GetValues<DailyGesture>();
+    // 垂翅委屈只有手动点播/互动回应，不参与随机（等 P4 短期情绪有了前因再放开）。
+    private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
+
+    private static DailyGesture[] BuildDailyChoices()
+    {
+        var all = Enum.GetValues<DailyGesture>();
+        var list = new List<DailyGesture>(all.Length);
+        foreach (var kind in all)
+            if (kind != DailyGesture.Droop) list.Add(kind);
+        return list.ToArray();
+    }
 
     private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {
-        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头；开心跳在困倦时不加入候选（困了不蹦跶）。
+        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头；开心跳、挥手在困倦时不加入候选（困了不蹦不挥）。
         int tiredWeight = 1 + (int)Math.Round(3 * Drowsiness);
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
-            kind == DailyGesture.HappyHop && Drowsiness >= .5 ? 0 :
+            kind is DailyGesture.HappyHop or DailyGesture.Greet && Drowsiness >= .5 ? 0 :
             kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? tiredWeight : 1;
         int total = 0;
         foreach (var choice in choices) total += Weight(choice);
@@ -498,12 +508,7 @@ public sealed class AutonomousPetBrain
         else if (_phase == PetBehaviorPhase.Activity && _currentAnim == _activityState)
             FinishActivity();
         else if (_phase == PetBehaviorPhase.Emote && DailyPose == null && _currentAnim == _emoteState)
-        {
-            if (_emoteState == PetActionState.Wake)
-                EnterEmote(PetActionState.Wave, 3000);
-            else
-                EnterIdle();
-        }
+            EnterIdle(); // 叫醒起身后稳稳回待机，不再硬接旧版低帧挥手
     }
 
     /// <summary>外部或测试直接命令扑翅飞往指定落脚点（进入 Fly）。</summary>
@@ -1647,7 +1652,7 @@ public sealed class AutonomousPetBrain
         LeaveSeat();
         _vx = _vy = 0;
         EndDrag(world, windowPerchEnabled);
-        // 重新判断支撑点时保留入睡和起身的播放进度，醒来后仍能挥手。
+        // 重新判断支撑点时保留入睡和起身的播放进度，醒来后完整起身再回待机。
         if (keepSleep) _phase = previous;
     }
 

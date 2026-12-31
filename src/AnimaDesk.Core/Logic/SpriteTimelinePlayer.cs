@@ -236,6 +236,19 @@ public sealed class SpriteTimelinePlayer
             return;
         }
 
+        // 熟睡叫醒：倒放完整的蜷尾图集（原速）从睡姿原路起身，取代低帧的 curl.png 30 格；
+        // 清单没有蜷尾图的旧角色包仍按清单原 Wake 播放。
+        if (resolved == PetActionState.Wake && CurrentState == PetActionState.Sleep &&
+            _manifest.Animations.TryGetValue(PetActionState.CurlUp, out var curled) && curled.Frames.Count > 1)
+        {
+            var standby = new List<SpriteFrameSpec>(curled.Frames);
+            standby.Reverse();
+            StartState(resolved);
+            _segment = new SpriteAnimationSpec { Sheet = curled.Sheet, Frames = standby };
+            IsPlayingOneShot = true;
+            return;
+        }
+
         // 中途叫醒时从刚才的蜷尾姿势往回播，跳过熟睡后的睁眼段。
         if (resolved == PetActionState.Wake && CurrentState == PetActionState.CurlUp)
         {

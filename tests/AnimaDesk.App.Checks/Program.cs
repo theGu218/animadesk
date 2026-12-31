@@ -665,8 +665,8 @@ internal static partial class Program
                 Step(10);
             }
             if (c == 0) Check(player.CurrentState == PetActionState.Sleep, "持续熟睡");
-            else Check(completed.TakeLast(2).SequenceEqual([PetActionState.Wake, PetActionState.Wave]) &&
-                player.CurrentState == PetActionState.Idle, "叫醒后挥手并恢复待机");
+            else Check(completed.Count >= 1 && completed[^1] == PetActionState.Wake &&
+                player.CurrentState == PetActionState.Idle, "倒放蜷尾起身后直接恢复待机");
         }
         ExportPreview(clips, ["蜷尾入睡", "蜷尾中叫醒", "熟睡后叫醒"], clips[0].Count + 8, "sleep.gif", delayCs: delayCs);
         Console.WriteLine($"睡眠离屏检查通过，已验证 {checkedFrames.Count} 格，预览位于 {Path.Combine(AppContext.BaseDirectory, "sleep.gif")}");

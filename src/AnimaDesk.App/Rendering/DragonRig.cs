@@ -257,6 +257,29 @@ internal sealed partial class PoseRenderer
                 tilt = .055 * DailyPose.HopAirAt(t);
                 eyes = DailyPose.Window(t, .27, .37, .43, .55);
                 break;
+            case DailyGesture.Greet:
+            {
+                // 挥手打招呼：头随抬臂微微侧倾，翼尾跟着轻动，招呼两拍后点头收势。
+                double raise = DailyPose.GreetRaise(t), envelope = DailyPose.GreetEnvelope(t);
+                double beat = DailyPose.GreetPhase(t);
+                tilt = .052 * raise + .010 * envelope * Math.Sin(beat - .6);
+                nod = -2.2 * raise + .9 * envelope * Math.Sin(2 * beat);
+                wing = 3.2 * raise + 1.3 * DailyPose.GreetSwing(t);
+                bend = .55 * wing;
+                eyes = 0;
+                break;
+            }
+            case DailyGesture.Droop:
+            {
+                // 垂翅委屈：翅膀下垂、低头半垂眼，身子轻轻左右摇两下，随后自己缓过来。
+                double droop = DailyPose.DroopEnvelope(t);
+                nod = 7.5 * droop;
+                tilt = -.045 * droop + .012 * DailyPose.DroopSway(t);
+                eyes = .30 * droop;
+                wing = -11 * droop;
+                bend = -5.5 * droop;
+                break;
+            }
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
                 double first = Pulse(t, .83, .90, .39);

@@ -5,12 +5,12 @@ namespace AnimaDesk.App.Rendering;
 internal sealed partial class PoseRenderer
 {
     private readonly record struct BodyMotion(double Weight, double Hem, double SideHem, double Lift,
-        double Left, double Right, double Wrist, double Shorten)
+        double Left, double Right, double Wrist, double Shorten, double RightWrist)
     {
         public static BodyMotion At(DailyPose pose)
         {
             double t = pose.Seconds, w = pose.Strength;
-            double left = 0, right = 0, wrist = 0, shorten = 0;
+            double left = 0, right = 0, wrist = 0, shorten = 0, rightWrist = 0;
             double Shift(double s) => pose.Kind switch
             {
                 DailyGesture.WeightShift => -8.5 * Pulse(s, .71, 1.79, .76),
@@ -39,6 +39,18 @@ internal sealed partial class PoseRenderer
                     left = 46 * hop;
                     right = -42 * DailyPose.Window(t, .14, .26, .62, .98);
                     break;
+                case DailyGesture.Greet:
+                    // 右臂向外上方抬到头侧（右袖负角才是外抬），以肩为轴轻摆，袖口/手腕比肩慢半拍。
+                    right = -(122 * DailyPose.GreetRaise(t) + 15 * DailyPose.GreetSwing(t));
+                    rightWrist = 18 * DailyPose.GreetWrist(t);
+                    break;
+                case DailyGesture.Droop:
+                    // 垂翅委屈时双手垂得更靠里一点，肩线下塌。
+                    double droop = DailyPose.DroopEnvelope(t);
+                    left = -6 * droop;
+                    right = 6 * droop;
+                    shorten = .035 * droop;
+                    break;
                 case DailyGesture.EyeRub:
                     double raise = Pulse(t - .12, .82, 1.93, .89);
                     left = 159 * raise;
@@ -47,7 +59,7 @@ internal sealed partial class PoseRenderer
                     break;
             }
             return new(Shift(t) * w, Shift(t - .11) * w, Shift(t - .21) * w,
-                Stretch(t - .19) * w, left * w, right * w, wrist * w, shorten * w);
+                Stretch(t - .19) * w, left * w, right * w, wrist * w, shorten * w, rightWrist * w);
         }
 
         public void Apply(double x, double y, ref double dx, ref double dy)
@@ -96,7 +108,7 @@ internal sealed partial class PoseRenderer
     {
         if (_dress == null || (motion.Left == 0 && motion.Right == 0)) return;
         Array.Copy(_dress, 240 * W, _texture, 240 * W, 80 * W);
-        DrawSleeve(_rightSleeve, 220, motion.Right, 0, 0);
+        DrawSleeve(_rightSleeve, 220, motion.Right, motion.RightWrist, 0);
         DrawSleeve(_leftSleeve, 156, motion.Left, motion.Wrist, motion.Shorten);
     }
 

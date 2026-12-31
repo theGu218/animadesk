@@ -4,7 +4,8 @@ internal enum DailyGesture
 {
     TailPeek, WingStretch, DrowsyNod,
     SlowBlink, HeadTilt, ShyGlance, TailSway, WingFlick,
-    WeightShift, CuffTidy, BodyStretch, EyeRub, HappyHop
+    WeightShift, CuffTidy, BodyStretch, EyeRub, HappyHop,
+    Greet, Droop
 }
 
 internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, double Strength)
@@ -33,6 +34,8 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
         DailyGesture.BodyStretch => 3650,
         DailyGesture.EyeRub => 3250,
         DailyGesture.HappyHop => 1250,
+        DailyGesture.Greet => 2250, // 含发尾/尾巴 0.24s 的跟随收势
+        DailyGesture.Droop => 2950,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -62,6 +65,18 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
     private static double HopStretch(double t) => Window(t, .18, .26, .30, .44);
     private static double HopLand(double t) => Window(t, .62, .69, .72, .96);
     private static double HopRebound(double t) => Window(t, .90, .99, 1.00, 1.18);
+
+    // ---- 挥手打招呼（Greet）与垂翅委屈（Droop）的共用曲线 ----
+    // Greet：0~0.30s 抬臂 → 0.30~1.55s 挥手（周期 0.42s，手腕比肩慢约 1.1 弧度）→ 1.55~1.98s 放下。
+    internal static double GreetRaise(double t) => Window(t, 0, .30, 1.55, 1.98);
+    internal static double GreetEnvelope(double t) => Window(t, .30, .46, 1.38, 1.55);
+    internal static double GreetPhase(double t) => 2 * Math.PI * Math.Max(0, t - .30) / .42;
+    internal static double GreetSwing(double t) => GreetEnvelope(t) * Math.Sin(GreetPhase(t));
+    internal static double GreetWrist(double t) => GreetEnvelope(t) * Math.Sin(GreetPhase(t) - 1.1);
+
+    // Droop：0.08~0.58s 蔫下去 → 保持到 1.95s（期间极轻左右轻摇）→ 2.62s 前自己缓过来。
+    internal static double DroopEnvelope(double t) => Window(t, .08, .58, 1.95, 2.62);
+    internal static double DroopSway(double t) => DroopEnvelope(t) * Math.Sin((t - .58) * 5.2);
 
     private double HopWeight => Math.Clamp(Strength, 0.0, 1.0);
 

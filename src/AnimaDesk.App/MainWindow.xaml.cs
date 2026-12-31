@@ -29,17 +29,18 @@ public partial class MainWindow : Window
     private const double FramePadHorizontalDip = 26.0;
     private const double FramePadTopDip = 22.0;
 
-    private static readonly PetActionState[] HeadPatReactions =
+    // 摸头 / 戳身回应改用 60fps 网格小动作（旧 5 帧 Jump / WaitConfirm / 旧挥手不再触发）。
+    private static readonly DailyGesture[] HeadPatReactions =
     [
-        PetActionState.Wave,
-        PetActionState.WaitConfirm
+        DailyGesture.Greet,
+        DailyGesture.HeadTilt
     ];
 
-    private static readonly PetActionState[] BodyPokeReactions =
+    private static readonly DailyGesture[] BodyPokeReactions =
     [
-        PetActionState.Jump,
-        PetActionState.Wave,
-        PetActionState.WaitConfirm
+        DailyGesture.HappyHop,
+        DailyGesture.Greet,
+        DailyGesture.HeadTilt
     ];
 
     private readonly CharacterManifest _manifest;
@@ -687,7 +688,7 @@ public partial class MainWindow : Window
             if (_brain.Phase == PetBehaviorPhase.Sleep)
             {
                 _brain.WakeUp();
-                if (_brain.Phase == PetBehaviorPhase.Idle) PlayInteraction(PetActionState.Wave);
+                if (_brain.Phase == PetBehaviorPhase.Idle) PlayDailyReaction(DailyGesture.Greet);
                 SyncMenus();
                 return;
             }
@@ -701,10 +702,9 @@ public partial class MainWindow : Window
                     return;
             }
 
-            // 区分摸头（上半身）与戳身体（下半身）的轻快回应。
+            // 区分摸头（上半身）与戳身体（下半身）的轻快回应，改用网格小动作。
             var pool = wasHeadPat ? HeadPatReactions : BodyPokeReactions;
-            var reaction = pool[_rng.Next(pool.Length)];
-            PlayInteraction(reaction);
+            PlayDailyReaction(pool[_rng.Next(pool.Length)]);
         }
     }
 
@@ -775,16 +775,17 @@ public partial class MainWindow : Window
             AddDaily("揉揉眼睛", DailyGesture.EyeRub);
             actionRoot.Items.Add(_dailyMenu);
         }
-        actionRoot.Items.Add(MakeActionItem("挥手打招呼", PetActionState.Wave));
         if (HasDragonRig)
         {
-            // 原「开心跳一下」「歪头看你」是 5～6 帧旧图集，改为 60fps 网格小动作。
+            // 旧 5～7 帧图集（挥手 / 开心跳 / 歪头 / 垂翅委屈）改为 60fps 网格小动作。
+            actionRoot.Items.Add(MakeDailyItem("挥手打招呼", DailyGesture.Greet));
             actionRoot.Items.Add(MakeDailyItem("开心跳一下", DailyGesture.HappyHop));
             actionRoot.Items.Add(MakeDailyItem("歪头看你", DailyGesture.HeadTilt));
         }
         actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
         actionRoot.Items.Add(MakeActionItem("背手检查", PetActionState.Review));
-        actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
+        if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("垂翅委屈", DailyGesture.Droop));
+        else actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
         void AddOptionalAction(string label, PetActionState state)
         {
             if (!_slicer.AvailableAnimations.Contains(state)) return;
@@ -874,7 +875,7 @@ public partial class MainWindow : Window
         {
             _brain.WakeUp();
             _motionFeel.TriggerPatBounce();
-            if (_brain.Phase == PetBehaviorPhase.Idle) PlayInteraction(PetActionState.Wave);
+            if (_brain.Phase == PetBehaviorPhase.Idle) PlayDailyReaction(DailyGesture.Greet);
         }
         else
         {
@@ -934,13 +935,16 @@ public partial class MainWindow : Window
     private MenuItem MakeDailyItem(string header, DailyGesture kind)
     {
         var item = new MenuItem { Header = header };
-        item.Click += (_, _) =>
-        {
-            if (_brain?.PlayDaily(kind) != true) return;
-            _player.CancelHeadPat();
-            ResetIdleEffects();
-        };
+        item.Click += (_, _) => PlayDailyReaction(kind);
         return item;
+    }
+
+    // 菜单点播与摸头/戳身/叫醒共用的网格小动作入口；当前不可播（悬停、只够坐、读书中）时安静忽略。
+    private void PlayDailyReaction(DailyGesture kind)
+    {
+        if (_brain?.PlayDaily(kind) != true) return;
+        _player.CancelHeadPat();
+        ResetIdleEffects();
     }
 
     private MenuItem MakeActionItem(string header, PetActionState state)
