@@ -21,6 +21,9 @@ public sealed class PetSettings
     /// <summary>松手后的停放方式，旧配置继续使用自由悬停。</summary>
     public ParkingMode Parking { get; set; } = ParkingMode.FreeHover;
 
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool RoamNearby { get; set; }
+
     /// <summary>原地动作与自主移动的决策间隔，独立于陪伴模式。</summary>
     public ActivityFrequency Frequency { get; set; } = ActivityFrequency.Moderate;
 

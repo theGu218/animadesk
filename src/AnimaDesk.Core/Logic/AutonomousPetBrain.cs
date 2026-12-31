@@ -51,6 +51,8 @@ public sealed class AutonomousPetBrain
     private long? _latestSurfaceId;
     private long? _previousSurfaceId;
     private ParkingMode _parkingMode;
+    private bool _roamNearby;
+    internal NearbyArea? Nearby { get; private set; }
     private bool _parked; // 手动放在空白处，只有开启探索或明确起飞才离开。
     private PetBehaviorPhase _phase = PetBehaviorPhase.Idle;
     private bool _facingRight = true;
@@ -270,10 +272,19 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void SyncBodyGeometry(double left, double top, double width, double height, WorldSnapshot world, bool windowPerchEnabled)
     {
+        double oldWidth = _width, oldHeight = _height;
         _left = Sanitize(left, _left);
         _top = Sanitize(top, _top);
         _width = SanitizePositive(width, _width);
         _height = SanitizePositive(height, _height);
+
+        if (_roamNearby && _phase != PetBehaviorPhase.Dragged)
+        {
+            // 缩放时常驻点和当前位置都按脚底中心对齐。
+            ResetNearbyArea(world, Nearby?.HomeLeft + (oldWidth - _width) / 2 ?? _left,
+                Nearby?.HomeTop + (oldHeight - _height) * FootRatio ?? _top);
+            return;
+        }
 
         if (_parked)
             KeepVisible(world);
@@ -300,10 +311,31 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
     }
 
+    private void ResetNearbyArea(WorldSnapshot world, double homeLeft, double homeTop)
+    {
+        if (_phase is PetBehaviorPhase.Walk or PetBehaviorPhase.Fly)
+        {
+            _parked = true;
+            _vx = _vy = 0;
+            FoldWingsOrIdle();
+        }
+        Nearby = null;
+        KeepVisible(world);
+        foreach (var area in world.WorkAreas)
+        {
+            if (!ValidArea(area) || !area.ContainsPoint(CenterX, _top + _height / 2)) continue;
+            Nearby = new NearbyArea(area, homeLeft, homeTop, _width, _height);
+            _left = Math.Clamp(_left, Nearby.Bounds.Left, Nearby.Bounds.Right);
+            _top = Math.Clamp(_top, Nearby.Bounds.Top, Nearby.Bounds.Bottom);
+            break;
+        }
+    }
+
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
         CancelRoutine();
+        Nearby = null;
         _parked = false;
         _justLanded = false;
         _seatDrop = _seatProgress = 0;
@@ -330,6 +362,15 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
+        Nearby = null;
+        if (_roamNearby)
+        {
+            // 空白处以放置高度为准。附近活动不吸附可能随时移动、或只够坐下的窗沿。
+            _vx = _vy = 0;
+            ParkHere(world);
+            ResetNearbyArea(world, _left, _top);
+            return;
+        }
         bool standing = _parkingMode == ParkingMode.StandInPlace;
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
         double foot = FootY;
@@ -443,7 +484,10 @@ public sealed class AutonomousPetBrain
     public void ForceFlyTo(PerchSurface targetSurface, double targetCenterX)
     {
         if (_phase != PetBehaviorPhase.Dragged && double.IsFinite(targetCenterX) && ValidSurface(targetSurface))
-            StartFly(targetSurface, targetCenterX);
+        {
+            if (Nearby != null) TryNearbyFlight();
+            else StartFly(targetSurface, targetCenterX);
+        }
     }
 
     /// <summary>
@@ -515,6 +559,10 @@ public sealed class AutonomousPetBrain
         _lastMode = mode;
         _allowRandomFlight = allowRandomFlight;
         _availableAnimations = availableAnimations;
+
+        if (_roamNearby && _phase != PetBehaviorPhase.Dragged && world.WorkAreas.Count > 0 &&
+            (Nearby == null || !world.WorkAreas.Contains(Nearby.Screen)))
+            ResetNearbyArea(world, Nearby?.HomeLeft ?? _left, Nearby?.HomeTop ?? _top);
 
         bool wasSeatedEdge = NeedsSeat;
         var surfaces = AvailableSurfaces(world, windowPerchEnabled);
@@ -660,7 +708,7 @@ public sealed class AutonomousPetBrain
         {
             Routine.AfterStudy => true,
             Routine.SleepyYawn => Personality.Mood == CompanionMood.Sleepy && CanYawn,
-            Routine.AfterWalk => _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
+            Routine.AfterWalk => Nearby != null || _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
                 FindById(surfaces, id) is { } s && (s.Kind == SurfaceKind.TaskbarFloor || s.Width >= _width),
             _ => false
         };
@@ -757,7 +805,7 @@ public sealed class AutonomousPetBrain
         bool legacy = _availableAnimations is null;
         if (!quiet)
         {
-            if (!NeedsSeat && !standing && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
+            if (!NeedsSeat && (!standing || Nearby != null) && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
                 choices.Add((PetActionState.RunRight, 40));
             if (_allowRandomFlight && (legacy || Has(PetActionState.Fly) || Has(PetActionState.DragHover)))
                 choices.Add((PetActionState.Fly, standing ? 10 : 25));
@@ -836,12 +884,11 @@ public sealed class AutonomousPetBrain
         }
 
         var perch = _perchedId is long id ? FindById(surfaces, id) : null;
-        if (perch is null)
+        if (perch is null && Nearby is null)
         {
             EnterFall(0.0, 0.0);
             return;
         }
-        var s = perch.Value;
 
         _walkMs += dt * 1000.0;
         if (_returnMs is double back)
@@ -875,6 +922,13 @@ public sealed class AutonomousPetBrain
         _vy = 0.0;
 
         double newCenter = CenterX + move;
+        if (Nearby is { } local)
+        {
+            _left = Math.Clamp(_left + move, local.Bounds.Left, local.Bounds.Right);
+            if (remaining <= speed * dt) FinishSteps();
+            return;
+        }
+        var s = perch!.Value;
         bool handled = false;
 
         if (s.Kind == SurfaceKind.TaskbarFloor)
@@ -993,7 +1047,8 @@ public sealed class AutonomousPetBrain
         double e = SmoothStep(t);
 
         // 越接近着陆，目标的移动越会直接反映到这一帧。拒绝由改点造成的半身以上突跳。
-        var destination = FindById(surfaces, _flyTarget.SurfaceId);
+        // 附近飞行以指定高度为终点，不跟随底部地面或恰巧经过的窗口。
+        var destination = Nearby != null ? _flyTarget : FindById(surfaces, _flyTarget.SurfaceId);
         if (destination is { } target)
         {
             double dx = target.Width != _flyTarget.Width && CenterInSurface(_flyTargetX, target)
@@ -1059,7 +1114,17 @@ public sealed class AutonomousPetBrain
         }
 
         if (t >= 1.0)
-            LandOn(_flyTarget);
+        {
+            if (Nearby == null) LandOn(_flyTarget);
+            else
+            {
+                _vx = _vy = 0;
+                _parked = true;
+                _justLanded = true;
+                _landImpactVx = _landImpactVy = 0;
+                FoldWingsOrIdle();
+            }
+        }
     }
 
     // ---------- 停靠平台同步 ----------
@@ -1358,6 +1423,13 @@ public sealed class AutonomousPetBrain
 
     private bool TryAutoWalk(List<PerchSurface> surfaces)
     {
+        if (Nearby is { } local)
+        {
+            double left = local.WalkTo(_left, _random);
+            if (Math.Abs(left - _left) < 40) return false;
+            StartWalk(left + _width / 2);
+            return true;
+        }
         if (_perchedId is not long id)
             return false;
         var perch = FindById(surfaces, id);
@@ -1371,8 +1443,31 @@ public sealed class AutonomousPetBrain
         return true;
     }
 
+    internal bool TryNearbyFlight()
+    {
+        if (Nearby is not { } area || _phase == PetBehaviorPhase.Dragged) return false;
+        double x = area.HomeLeft, y = area.HomeTop;
+        if (Math.Abs(_top - y) < 1)
+        {
+            // 从家所在高度出发时换一层，下次再飞就回到家。没有足够高度时不勉强起飞。
+            var bounds = area.Bounds;
+            double minRise = Math.Min(80, _height * .35);
+            bool up = y - bounds.Top >= minRise, down = bounds.Bottom - y >= minRise;
+            if (!up && !down) return false;
+            y = up && (!down || _random.NextDouble() < .5)
+                ? Lerp(bounds.Top, y - minRise, _random.NextDouble())
+                : Lerp(y + minRise, bounds.Bottom, _random.NextDouble());
+            x = Lerp(bounds.Left, bounds.Right, _random.NextDouble());
+        }
+        double cx = x + _width / 2;
+        // 仅用作飞行终点坐标，永远不注册为真实桌面平台。
+        StartFly(new PerchSurface(0, SurfaceKind.WindowTop, cx, cx, y + _height * FootRatio), cx);
+        return true;
+    }
+
     private bool TryAutoFly(List<PerchSurface> surfaces)
     {
+        if (_roamNearby) return TryNearbyFlight();
         var candidates = new List<PerchSurface>();
         PerchSurface? below = null;
         foreach (var s in surfaces)
@@ -1447,15 +1542,22 @@ public sealed class AutonomousPetBrain
     {
         _availableAnimations = animations;
         _parkingMode = settings.Parking;
+        _roamNearby = settings.RoamNearby && _parkingMode == ParkingMode.StandInPlace;
         EndDrag(world, settings.WindowPerchEnabled);
         SetFrequency(settings);
     }
 
     /// <summary>切换停放方式时就地重新判断落点，不打断正在进行的拖拽。</summary>
     public void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled)
+        => SetParkingMode(mode, world, windowPerchEnabled, false);
+
+    internal void SetParkingMode(ParkingMode mode, WorldSnapshot world, bool windowPerchEnabled, bool nearby)
     {
-        if (_parkingMode == mode) return;
+        nearby &= mode == ParkingMode.StandInPlace;
+        if (_parkingMode == mode && _roamNearby == nearby) return;
         CancelRoutine();
+        _roamNearby = nearby;
+        Nearby = null;
         _parkingMode = mode;
         if (_phase == PetBehaviorPhase.Dragged) return;
 

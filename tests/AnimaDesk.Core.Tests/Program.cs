@@ -39,6 +39,7 @@ public static class Program
         RunCadenceChecks(manifest);
         RunDailyGestureTests();
         RunMicroRoutineTests(manifest);
+        RunNearbyTests();
         RunSeatBlendTests(manifest);
         RunMovingSeatTests(manifest);
         RunReliabilityTests(manifest);
@@ -58,6 +59,96 @@ public static class Program
 
         Console.WriteLine("全部测试通过。");
         return 0;
+    }
+
+    private static void RunNearbyTests()
+    {
+        var world = new WorldSnapshot([new ScreenRect(0, 0, 1920, 1040)],
+            [new PerchSurface(-1, SurfaceKind.TaskbarFloor, 0, 1920, 1040)]);
+        var settings = new PetSettings { Parking = ParkingMode.StandInPlace, RoamNearby = true,
+            Frequency = ActivityFrequency.VeryEnergetic };
+        var clips = new HashSet<PetActionState> { PetActionState.Idle, PetActionState.RunLeft, PetActionState.RunRight };
+
+        Run("附近活动：右上角禁飞时能水平走动，途中不下落，也会走回放置点", () =>
+        {
+            var b = new AutonomousPetBrain(1710, 16, 192, 208, new Random(31)) { RecordedWalkEnabled = true };
+            b.RestoreParking(settings, world, clips);
+            bool away = false, returned = false;
+            for (int i = 0; i < 1800; i++)
+            {
+                var step = b.Step(50, world, CompanionMode.Lively, true, false, clips);
+                True(step.Phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Walk, "禁飞时仅可走或停");
+                Near(16, step.Top, .01, "水平散步高度");
+                True(step.Left >= 960 && step.Left + 192 <= 1920, "整个人在右半屏");
+                if (step.Left < 1610 && step.Phase == PetBehaviorPhase.Walk) away = true;
+                if (away && step.Phase == PetBehaviorPhase.Idle && Math.Abs(step.Left - 1710) < .01) returned = true;
+            }
+            True(away, "没有在右上角空白处迈步");
+            True(returned, "没有走回放置点");
+        });
+
+        Run("附近活动：换高度必须展翅，回到常驻点，飞行中拖放后改认新家", () =>
+        {
+            var flight = new HashSet<PetActionState> { PetActionState.Idle, PetActionState.Fly, PetActionState.Land };
+            var b = new AutonomousPetBrain(1710, 16, 192, 208, new Random(81));
+            b.RestoreParking(settings, world, flight);
+            bool flew = false, returned = false, dragged = false;
+            for (int i = 0; i < 2400; i++)
+            {
+                var prev = b.Phase;
+                double y = b.Body.Top;
+                var step = b.Step(50, world, CompanionMode.Lively, true, true, flight);
+                if (step.Phase == PetBehaviorPhase.Fly && prev != PetBehaviorPhase.Fly)
+                    True(step.RequestedAnimation == PetActionState.Fly, "起飞时没有展翅");
+                if (Math.Abs(y - step.Top) > .01)
+                    True(step.Phase == PetBehaviorPhase.Fly || prev == PetBehaviorPhase.Fly, "没有飞行就换高度");
+                if (dragged)
+                {
+                    True(step.Left >= 0 && step.Left <= 768 && step.Top >= 520 && step.Top <= 832, "拖放后离开左下活动区");
+                    if (step.Top < 790) flew = true;
+                    if (flew && step.Phase == PetBehaviorPhase.Idle && Math.Abs(step.Top - 820) < .01 && Math.Abs(step.Left - 12) < .01)
+                        returned = true;
+                    continue;
+                }
+                True(step.Left >= 960 && step.Left <= 1728 && step.Top >= 0 && step.Top <= 312, "飞出右上活动区");
+                if (step.Top > 80) flew = true;
+                if (flew && step.Phase == PetBehaviorPhase.Idle && Math.Abs(step.Top - 16) < .01 && Math.Abs(step.Left - 1710) < .01)
+                    returned = true;
+                if (returned && step.Phase == PetBehaviorPhase.Fly && step.Top > 35)
+                {
+                    b.BeginDrag(12, 820);
+                    b.EndDrag(world, true);
+                    dragged = true;
+                    flew = returned = false;
+                }
+            }
+            True(dragged && returned, "没有完成两次返航");
+        });
+
+        Run("附近活动：负坐标副屏缩放、安静、睡眠和断屏不会越界或继续旧路线", () =>
+        {
+            var dual = new WorldSnapshot([new ScreenRect(-1920, -100, 0, 940), world.WorkAreas[0]], world.Surfaces);
+            var b = new AutonomousPetBrain(-200, -90, 192, 208, new Random(7));
+            b.RestoreParking(settings, dual, clips);
+            for (int i = 0; i < 200 && b.Phase != PetBehaviorPhase.Walk; i++)
+                b.Step(50, dual, CompanionMode.Lively, true, false, clips);
+            Eq(PetBehaviorPhase.Walk, b.Phase, "开始散步");
+            b.SyncBodyGeometry(-248, -190, 288, 312, dual, true);
+            for (int i = 0; i < 900; i++)
+            {
+                var step = b.Step(50, dual, CompanionMode.Lively, true, false, clips);
+                True(step.Left >= -960 && step.Left <= -288 && step.Top >= -100 && step.Top <= 108, "缩放后角色越界");
+            }
+            var still = b.Step(50, dual, CompanionMode.Quiet, true, true, clips);
+            for (int i = 0; i < 300; i++)
+            {
+                var next = b.Step(50, dual, CompanionMode.Quiet, true, true, clips);
+                Near(still.Left, next.Left, .001, "安静时不移动");
+            }
+            b.EnterSleep();
+            var safe = b.Step(50, world, CompanionMode.Lively, true, true, clips);
+            True(safe.Left >= 0 && safe.Top >= 0 && safe.Phase == PetBehaviorPhase.Sleep, "断屏后留在可见区并保留睡眠");
+        });
     }
 
     private static void RunPngSheetTests()
