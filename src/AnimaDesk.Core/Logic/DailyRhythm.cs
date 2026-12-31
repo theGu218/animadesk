@@ -10,8 +10,36 @@ internal sealed class DailyRhythm
     internal bool Started { get; private set; }
     internal double Drowsiness => Math.Clamp(_sleepiness + .3 * _fatigue, 0, 1);
 
-    internal void UpdateClock(DateTime local)
+    private DateTime _local;
+    private DateTime _bedtime;
+    private bool _enabled;
+    private long _now;
+    private long _lastInteraction;
+    private long? _lastWake;
+    internal DateTime? SleepingSince { get; set; }
+    internal bool Bedtime => _enabled && _local >= _bedtime && _local.Hour < 6 &&
+        unchecked(_now - _lastInteraction) >= 90_000 &&
+        (_lastWake is not long wake || unchecked(_now - wake) >= 15 * 60_000);
+    internal bool TimeToWake => SleepingSince is DateTime start &&
+        (!_enabled || _local.Date != start.Date || _local.Hour >= 7);
+    internal void FallAsleep() => SleepingSince = _local;
+
+    // 互动保护使用单调时钟，修改本地时间不会缩短陪伴时间。
+    internal void Interact(bool wake = false)
     {
+        _lastInteraction = _now;
+        if (wake) _lastWake = _now;
+    }
+
+    internal void UpdateClock(DateTime local, long now, bool enabled, Random random)
+    {
+        _now = now;
+        if (!Started || (enabled && !_enabled)) Interact();
+        _local = local;
+        _enabled = enabled;
+        // 每个凌晨只抽一次，累了一天时稍微提前。刷新桌面快照不会重抽。
+        if (enabled && local.Hour < 6 && local.Date != _bedtime.Date)
+            _bedtime = local.Date.AddMinutes(70 + (int)(46 * random.NextDouble()) - (int)(10 * _fatigue));
         Started = true;
         double hour = local.Hour + local.Minute / 60.0;
         // 早上逐渐清醒，午后有一段浅低谷，傍晚起慢慢放松。午夜两侧连续。

@@ -171,6 +171,7 @@ public sealed class AutonomousPetBrain
     {
         CancelRoutine();
         if (!CanPlayDaily) return false;
+        _rhythm.Interact();
         if (DailyPose != null)
         {
             if (_queuedDaily == null)
@@ -214,7 +215,7 @@ public sealed class AutonomousPetBrain
     internal void UpdateClock(PetSettings settings, DateTime local, long now)
     {
         Personality.Update(settings, local.Hour, now);
-        _rhythm.UpdateClock(local);
+        _rhythm.UpdateClock(local, now, settings.NightSleepEnabled, _random);
     }
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
     private readonly StudyRhythm _studyRhythm = new();
@@ -273,6 +274,7 @@ public sealed class AutonomousPetBrain
         _random = random ?? new Random();
         // 即将合书时可能只做回弹，播放器不会进入 HoldingPose。
         Personality.Patted += CancelRoutine;
+        Personality.Patted += () => _rhythm.Interact();
         _decisionMs = RollIdleInterval();
     }
 
@@ -344,6 +346,7 @@ public sealed class AutonomousPetBrain
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
+        _rhythm.Interact(wake: _phase == PetBehaviorPhase.Sleep);
         CancelRoutine();
         Nearby = null;
         _parked = false;
@@ -372,6 +375,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
+        _rhythm.Interact();
         Nearby = null;
         if (_roamNearby)
         {
@@ -455,6 +459,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void NotifyOneShotStarted(PetActionState state)
     {
+        _rhythm.Interact();
         CancelRoutine();
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
@@ -495,6 +500,7 @@ public sealed class AutonomousPetBrain
     {
         if (_phase != PetBehaviorPhase.Dragged && double.IsFinite(targetCenterX) && ValidSurface(targetSurface))
         {
+            _rhythm.Interact();
             if (Nearby != null) TryNearbyFlight();
             else StartFly(targetSurface, targetCenterX);
         }
@@ -512,6 +518,7 @@ public sealed class AutonomousPetBrain
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
         if (_phase == PetBehaviorPhase.Sleep) return;
+        _rhythm.SleepingSince = null;
         _phase = PetBehaviorPhase.Sleep;
         _sleepStage = PetActionState.Sleep;
         if (_availableAnimations?.Contains(PetActionState.Sleep) == true &&
@@ -525,6 +532,8 @@ public sealed class AutonomousPetBrain
     public void WakeUp()
     {
         if (_phase != PetBehaviorPhase.Sleep) return;
+        _rhythm.Interact(wake: true);
+        _rhythm.SleepingSince = null;
         if (_currentAnim is PetActionState.CurlUp or PetActionState.Sleep &&
             _availableAnimations?.Contains(PetActionState.Wake) == true)
             EnterEmote(PetActionState.Wake, WakeTimeoutMs);
@@ -633,6 +642,8 @@ public sealed class AutonomousPetBrain
             case PetBehaviorPhase.Sleep:
                 if (!_parked && _perchedId is null)
                     EnterFall(0.0, 0.0); // 悬空入睡兜底：轻柔下坠，落地自动醒来
+                else if (_rhythm.TimeToWake)
+                    WakeUp();
                 break; // 安静深呼吸，绝不自主动作
             case PetBehaviorPhase.Sit:
                 if (!_parked && _perchedId is null) { EnterFall(0.0, 0.0); break; }
@@ -778,7 +789,12 @@ public sealed class AutonomousPetBrain
         // 只从可用动作里选。运动若找不到落点，本轮去掉它再选，不重等一整个间隔。
         var choices = IdleChoices(surfaces);
         // 离家较久时，在下一个正常决策点优先返程。候选列表仍决定能不能走、能不能飞。
-        if (Nearby is { WantsHome: true } home && _lastMode == CompanionMode.Lively)
+        bool bedtime = _rhythm.Bedtime && !NeedsSeat && _seatProgress <= 0 &&
+            (_parked || _perchedId.HasValue) &&
+            _availableAnimations?.Contains(PetActionState.Sleep) == true &&
+            _availableAnimations.Contains(PetActionState.CurlUp) &&
+            _availableAnimations.Contains(PetActionState.Wake);
+        if (Nearby is { } home && (home.WantsHome || bedtime) && _lastMode == CompanionMode.Lively)
         {
             if (Math.Abs(_top - home.HomeTop) >= 1)
             {
@@ -794,6 +810,12 @@ public sealed class AutonomousPetBrain
                 _lastChoice = PetActionState.RunRight;
                 return;
             }
+        }
+        if (bedtime)
+        {
+            EnterSleep();
+            _rhythm.FallAsleep();
+            return;
         }
         while (choices.Count > 0)
         {

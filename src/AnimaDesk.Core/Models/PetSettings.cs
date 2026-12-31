@@ -61,6 +61,9 @@ public sealed class PetSettings
     internal bool BubblesEnabled { get; set; }
 
     [System.Text.Json.Serialization.JsonInclude]
+    internal bool NightSleepEnabled { get; set; } = true;
+
+    [System.Text.Json.Serialization.JsonInclude]
     internal bool RememberStudy { get; set; } = true;
 
     // 仅保存一个偏好值，正值偏阅读，负值偏编程。没有时刻或逐条操作记录。

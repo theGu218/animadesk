@@ -43,5 +43,100 @@ public static partial class Program
             True(noon.Trips < morning.Trips && noon.Trips < afternoon.Trips && noon.Tired > morning.Tired, "午后应有低谷");
             True(evening.Trips < afternoon.Trips && night.Trips < evening.Trips && night.Tired > morning.Tired, "晚间应该渐懒");
         });
+
+        Run("作息：跨午夜每天选一次就寝时间，完整入睡，早晨只唤醒自主睡眠", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var times = new List<int>();
+            foreach (int seed in new[] { 1, 2, 3, 4 })
+            {
+                var sim = new PetSimulation(manifest, world, floor, ParkingMode.StandInPlace, seed);
+                sim.Brain.SetFrequency(ActivityFrequency.VeryEnergetic);
+                var start = new DateTime(2026, 12, 31, 23, 58, 0);
+                int ms = 0;
+                for (; ms < 125 * 60_000; ms += 100)
+                {
+                    if (ms % 1000 == 0) sim.Brain.UpdateClock(sim.Settings, start.AddMilliseconds(ms), ms);
+                    var step = sim.Tick(100);
+                    if (step.Phase != PetBehaviorPhase.Sleep) continue;
+                    Eq(PetBehaviorPhase.Idle, sim.BeforeStep, "等在手动作收完才睡");
+                    Eq(PetActionState.Yawn, sim.Player.CurrentState, "先打哈欠");
+                    break;
+                }
+                int minute = ms / 60_000 - 62;
+                True(minute >= 0 && minute < 60, $"期望凌晨一至两点入睡，实际偏移 {minute} 分钟");
+                times.Add(minute);
+                sim.Advance(8_000);
+                Eq(PetActionState.Sleep, sim.Player.CurrentState, "蜷尾后熟睡");
+                sim.Brain.UpdateClock(sim.Settings, start.AddMinutes(421), 421 * 60_000);
+                Eq(PetBehaviorPhase.Sleep, sim.Tick().Phase, "06:59 继续睡");
+                sim.Brain.UpdateClock(sim.Settings, start.AddMinutes(422), 422 * 60_000);
+                Eq(PetActionState.Wake, sim.Tick().RequestedAnimation, "07:00 自然醒");
+                sim.Advance(4500);
+                sim.Brain.EnterSleep();
+                sim.Advance(8000);
+                sim.Brain.UpdateClock(sim.Settings, start.AddMinutes(482), 482 * 60_000);
+                Eq(PetBehaviorPhase.Sleep, sim.Tick().Phase, "手动哄睡不会被作息擅自叫醒");
+            }
+            True(times.Distinct().Count() > 1, "不是固定打点睡觉");
+            Console.WriteLine($"作息 四次模拟入睡分钟（凌晨一点后） {string.Join(", ", times)}");
+        });
+
+        Run("作息：凌晨启动先陪伴，打哈欠、蜷尾、熟睡时叫醒或拖走都不会立刻再睡", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var night = new DateTime(2027, 1, 1, 2, 0, 0);
+            foreach (int delay in new[] { 0, 3000, 8000, -1 })
+            {
+                var sim = new PetSimulation(manifest, world, floor, ParkingMode.StandInPlace);
+                sim.Brain.SetFrequency(ActivityFrequency.VeryEnergetic);
+                void Clock(int ms) => sim.Brain.UpdateClock(sim.Settings, night.AddMilliseconds(ms), ms);
+                Clock(0);
+                for (int i = 0; i < 890; i++)
+                    True(sim.Tick(100).Phase != PetBehaviorPhase.Sleep, "刚启动不要睡着");
+                Clock(90_000);
+                for (int i = 0; i < 350 && sim.Brain.Phase != PetBehaviorPhase.Sleep; i++) sim.Tick(100);
+                Eq(PetBehaviorPhase.Sleep, sim.Brain.Phase, "深夜空闲后入睡");
+                sim.Advance(delay < 0 ? 8000 : delay);
+                Clock(130_000);
+                if (delay < 0)
+                {
+                    sim.Grab();
+                    sim.Brain.EndDrag(world, true);
+                }
+                else sim.Brain.WakeUp();
+                for (int i = 0; i < 9000; i++)
+                {
+                    Clock(130_000 + i * 100);
+                    True(sim.Tick(100).Phase != PetBehaviorPhase.Sleep, $"叫醒后保护不足 {delay}ms");
+                }
+                Clock(1_031_000);
+                sim.Advance(35_000);
+                Eq(PetBehaviorPhase.Sleep, sim.Brain.Phase, "陪伴一段时间后可以再睡");
+            }
+        });
+
+        Run("作息：触摸、手动点播、在读和暂停都优先于深夜入睡", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var sim = new PetSimulation(manifest, world, floor, ParkingMode.StandInPlace);
+            var night = new DateTime(2027, 1, 1, 3, 0, 0);
+            sim.Brain.SetFrequency(ActivityFrequency.VeryEnergetic);
+            sim.Brain.UpdateClock(sim.Settings, night, 0);
+            sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(2), 120_000);
+            sim.Play(PetActionState.ReadBook);
+            sim.Advance(9000);
+            Eq(PetActionState.ReadBook, sim.Player.CurrentState, "不打断翻页");
+            sim.Advance(25_000);
+            True(sim.Brain.Phase != PetBehaviorPhase.Sleep, "手动点播后不抢睡");
+            sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(4), 240_000);
+            sim.Brain.Personality.Pat(240_000);
+            sim.Advance(25_000);
+            True(sim.Brain.Phase != PetBehaviorPhase.Sleep, "摸头后不抢睡");
+            sim.Settings.NightSleepEnabled = false;
+            sim.Brain.UpdateClock(sim.Settings, night.AddMinutes(8), 480_000);
+            sim.Advance(60_000);
+            True(sim.Brain.Phase != PetBehaviorPhase.Sleep, "禁用后不睡");
+        });
     }
 }

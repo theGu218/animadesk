@@ -328,7 +328,7 @@ public partial class MainWindow : Window
 
         if (step.Phase == PetBehaviorPhase.Walk) UpdateSteps(step, deltaMs);
 
-        if (prevPhase == PetBehaviorPhase.Sleep && step.Phase != PetBehaviorPhase.Sleep)
+        if ((prevPhase == PetBehaviorPhase.Sleep) != (step.Phase == PetBehaviorPhase.Sleep))
             SyncMenus();
 
         MoveIfNeeded(step.Left, step.Top);
