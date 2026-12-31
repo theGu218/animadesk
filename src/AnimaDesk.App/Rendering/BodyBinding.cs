@@ -16,6 +16,8 @@ internal sealed partial class PoseRenderer
                 DailyGesture.WeightShift => -8.5 * Pulse(s, .71, 1.79, .76),
                 DailyGesture.CuffTidy => 2 * Pulse(s, .5, 2, .75),
                 DailyGesture.EyeRub => -3 * Pulse(s, .57, 2.03, .66),
+                DailyGesture.Think => -1.6 * DailyPose.ThinkEnvelope(s),
+                DailyGesture.Review => -6.5 * DailyPose.ReviewLeft(s) + 6.5 * DailyPose.ReviewRight(s),
                 _ => 0
             };
             double Stretch(double s) => pose.Kind == DailyGesture.BodyStretch ?
@@ -57,6 +59,15 @@ internal sealed partial class PoseRenderer
                     wrist = 4.5 * Math.Sin((t - .93) * 12) * Pulse(t - .93, .19, 1.04, .18);
                     shorten = .16 * raise + .26 * Math.Sin(Math.PI * raise);
                     break;
+                case DailyGesture.Think:
+                {
+                    // 右臂以肩为轴抬到脸侧，手腕往脸颊里折，手臂略收短，让手贴在脸颊下方托住。
+                    double think = DailyPose.ThinkRaise(t);
+                    right = -(142 * think + 1.8 * DailyPose.ThinkRock(t));
+                    rightWrist = -58 * think;
+                    shorten = .10 * think;
+                    break;
+                }
             }
             return new(Shift(t) * w, Shift(t - .11) * w, Shift(t - .21) * w,
                 Stretch(t - .19) * w, left * w, right * w, wrist * w, shorten * w, rightWrist * w);

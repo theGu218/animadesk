@@ -404,7 +404,32 @@ public static partial class Program
             True(seen.Contains(DailyGesture.Greet), "挥手可被自主选中");
             True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
             True(!seen.Contains(DailyGesture.Notice), "新消息提醒预演仅手动点播");
-            Eq(Enum.GetValues<DailyGesture>().Length - 2, seen.Count, "除手动专属（垂翅委屈、新消息提醒）外的动作均可被选中");
+            True(!seen.Contains(DailyGesture.Think) && !seen.Contains(DailyGesture.Review),
+                "托腮思考与左右张望走手势池（本场景未加载手势图集）");
+            Eq(Enum.GetValues<DailyGesture>().Length - 4, seen.Count,
+                "除手动专属（垂翅委屈、新消息提醒）和手势池专属（托腮思考、左右张望）外的动作均可被选中");
+        });
+
+        Run("绑定网格后自主选中托腮思考/转身张望时以原画网格小动作播放，不切视频图集", () =>
+        {
+            var b = NewBrain(new Random(711));
+            LandOn(b, floor, world, true, 800);
+            b.DailyGesturesEnabled = true;
+            b.SetFrequency(ActivityFrequency.VeryEnergetic);
+            var gestureSet = AnimSet(PetActionState.Idle, PetActionState.Think, PetActionState.Review);
+            var seen = new HashSet<DailyGesture>();
+            bool requestedSheet = false;
+            for (int i = 0; i < 60000 && seen.Count < 2; i++)
+            {
+                var step = b.Step(50, world, CompanionMode.Quiet, true, false, gestureSet);
+                if (step.RequestedAnimation is PetActionState.Think or PetActionState.Review)
+                    requestedSheet = true;
+                if (b.DailyPose is { Kind: DailyGesture.Think or DailyGesture.Review } pose)
+                    seen.Add(pose.Kind);
+            }
+            True(!requestedSheet, "不再请求视频图集动作");
+            True(seen.Contains(DailyGesture.Think) && seen.Contains(DailyGesture.Review),
+                "托腮思考与左右张望都能被自主选中并以网格播放");
         });
 
         Run("连点时先收势再切换，最后回待机，拖动不会复活动作", () =>

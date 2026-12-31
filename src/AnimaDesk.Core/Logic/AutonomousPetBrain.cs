@@ -35,7 +35,8 @@ public sealed class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
-    // 思考、转身张望（原「背手检查」）是 24fps 视频图集动作；挥手、歪头、开心跳、垂翅委屈已改为 60fps 网格小动作（DailyGesture）。
+    // 思考、转身张望在绑定原画网格时转为 DailyGesture（托腮思考/左右张望，60fps 网格，人物始终是站姿原画）；
+    // 未绑定网格或旧清单时仍回退到 Think/Review 图集。
     private static readonly PetActionState[] Gestures =
         { PetActionState.Think, PetActionState.Review };
 
@@ -191,7 +192,8 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    // 垂翅委屈只有手动点播/互动回应（等 P4 短期情绪有了前因再放开）；新消息提醒是手动预演动作。
+    // 垂翅委屈只有手动点播/互动回应（等 P4 短期情绪有了前因再放开）；新消息提醒是手动预演动作；
+    // 托腮思考、左右张望由 Gestures 池单独抽取（安静模式更偏爱），不混进随机日常池，避免重复计入。
     private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
 
     private static DailyGesture[] BuildDailyChoices()
@@ -199,7 +201,8 @@ public sealed class AutonomousPetBrain
         var all = Enum.GetValues<DailyGesture>();
         var list = new List<DailyGesture>(all.Length);
         foreach (var kind in all)
-            if (kind is not (DailyGesture.Droop or DailyGesture.Notice)) list.Add(kind);
+            if (kind is not (DailyGesture.Droop or DailyGesture.Notice or DailyGesture.Think or DailyGesture.Review))
+                list.Add(kind);
         return list.ToArray();
     }
 
@@ -855,6 +858,12 @@ public sealed class AutonomousPetBrain
                 case PetActionState.ReadBook:
                 case PetActionState.Coding:
                     EnterActivity(action);
+                    break;
+                case PetActionState.Think when CanPlayDaily:
+                    StartDaily(DailyGesture.Think);
+                    break;
+                case PetActionState.Review when CanPlayDaily:
+                    StartDaily(DailyGesture.Review);
                     break;
                 default:
                     EnterEmote(action, AutoEmoteTimeoutMs);

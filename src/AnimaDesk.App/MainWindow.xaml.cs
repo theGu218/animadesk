@@ -783,8 +783,17 @@ public partial class MainWindow : Window
             actionRoot.Items.Add(MakeDailyItem("开心跳一下", DailyGesture.HappyHop));
             actionRoot.Items.Add(MakeDailyItem("歪头看你", DailyGesture.HeadTilt));
         }
-        actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
-        actionRoot.Items.Add(MakeActionItem("转身张望", PetActionState.Review)); // 视频版（原「背手检查」，实为侧身张望）
+        if (HasDragonRig)
+        {
+            // 托腮思考、左右张望同样用原画分层的 60fps 网格小动作，不再切到另一个人比例的视频图集。
+            actionRoot.Items.Add(MakeDailyItem("托腮思考", DailyGesture.Think));
+            actionRoot.Items.Add(MakeDailyItem("左右张望", DailyGesture.Review));
+        }
+        else
+        {
+            actionRoot.Items.Add(MakeActionItem("托腮思考", PetActionState.Think));
+            actionRoot.Items.Add(MakeActionItem("转身张望", PetActionState.Review));
+        }
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("垂翅委屈", DailyGesture.Droop));
         else actionRoot.Items.Add(MakeActionItem("垂翅委屈", PetActionState.Sad));
         void AddOptionalAction(string label, PetActionState state)

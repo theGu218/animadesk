@@ -22,6 +22,8 @@ internal sealed partial class PoseRenderer
                 DailyGesture.Greet => .22 * DailyPose.GreetRaise(time) + .12 * DailyPose.GreetSwing(time),
                 DailyGesture.Droop => -.30 * DailyPose.DroopEnvelope(time),
                 DailyGesture.Notice => .30 * DailyPose.NoticeTilt(time) + .10 * DailyPose.NoticeBeat(time),
+                DailyGesture.Think => .16 * DailyPose.ThinkEnvelope(time) + .30 * DailyPose.ThinkRock(time),
+                DailyGesture.Review => .46 * (DailyPose.ReviewRight(time) - DailyPose.ReviewLeft(time)),
                 _ => 0
             };
             double root = Drive(t);

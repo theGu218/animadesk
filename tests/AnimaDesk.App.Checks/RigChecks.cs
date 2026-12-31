@@ -59,7 +59,8 @@ internal static partial class Program
             ("TailSway", 2.4, .62), ("WingFlick", 1.45, .33),
             ("WeightShift", 2.95, 1), ("CuffTidy", 3.25, 1.3),
             ("BodyStretch", 3.65, 1.6), ("EyeRub", 3.25, 1.4), ("HappyHop", 1.25, .30),
-            ("Greet", 2.25, .8), ("Droop", 2.95, 1), ("Notice", 2.05, 1) })
+            ("Greet", 2.25, .8), ("Droop", 2.95, 1), ("Notice", 2.05, 1),
+            ("Think", 3.4, 1.2), ("Review", 4.7, 1.0) })
         {
             var render = Gesture(poses, front, half, closed, name);
             foreach (var frame in new[] { render(0).Clone(), render(end).Clone(), render(peak, 0).Clone() })
@@ -82,6 +83,34 @@ internal static partial class Program
                     Enumerable.Range(row * Width + x, w).Count(i => follow[i] != source[i]));
                 Check(Area(150, 45, 62, 30) > 20 && Area(70, 205, 55, 73) > 20, "呆毛和侧发继续跟随");
                 Check(Area(138, 180, 94, 25) == 0, "回弹不拉动眼睛");
+            }
+            if (name == "Think")
+            {
+                // 右手从身侧抬到脸颊下方托住：变化集中在右脸/右袖一侧，脸部本身仍在原画位置附近。
+                var hold = ReadLayer(render(1.2));
+                int Area(int x, int y, int w, int h) => Enumerable.Range(y, h).Sum(row =>
+                    Enumerable.Range(row * Width + x, w).Count(i => hold[i] != source[i]));
+                Check(Area(196, 168, 56, 76) > 300, "右手应托到脸颊旁");
+            }
+            if (name == "Review")
+            {
+                // 先看画面左侧、再转到右侧：两次停留时眼睛墨迹重心应分居原画两侧。
+                static double EyeInk(uint[] frame)
+                {
+                    double total = 0, moment = 0;
+                    for (int y = 176; y < 212; y++)
+                    for (int x = 128; x < 240; x++)
+                    {
+                        double ink = Math.Max(0, 135 - (int)((frame[y * Width + x] >> 8) & 255));
+                        total += ink;
+                        moment += ink * x;
+                    }
+                    return moment / total;
+                }
+                double restEye = EyeInk(source), leftEye = EyeInk(ReadLayer(render(1.0))),
+                    rightEye = EyeInk(ReadLayer(render(2.45)));
+                Check(leftEye < restEye - 1.5 && rightEye > restEye + 1.5,
+                    $"左右张望时眼睛重心应分居两侧 {restEye:F1}/{leftEye:F1}/{rightEye:F1}");
             }
         }
     }

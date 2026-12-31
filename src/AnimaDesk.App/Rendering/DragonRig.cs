@@ -319,6 +319,36 @@ internal sealed partial class PoseRenderer
                 bend = .8 * wing;
                 break;
             }
+            case DailyGesture.Think:
+            {
+                // 托腮思考：右手抬到脸颊托住，头歪向手心，眼睛往右上方看，停留时轻晃和慢眨，想到似地轻点一下头。
+                double raise = DailyPose.ThinkRaise(t), env = DailyPose.ThinkEnvelope(t), rock = DailyPose.ThinkRock(t);
+                gaze = .78 * env;
+                turn = .30 * env;
+                tilt = .070 * raise + .013 * rock;
+                nod = -2.0 * raise + 3.2 * DailyPose.ThinkAha(t);
+                eyes = .9 * (DailyPose.Window(t, 1.06, 1.13, 1.15, 1.23)
+                    + DailyPose.Window(t, 1.92, 1.99, 2.01, 2.09));
+                wing = 2.4 * env + 1.0 * rock;
+                bend = .6 * wing;
+                break;
+            }
+            case DailyGesture.Review:
+            {
+                // 左右张望：先挺一下，视线先走、头跟着望向一侧，再慢慢扫到另一侧，身体重心和尾巴随转头偏移。
+                double left = DailyPose.ReviewLeft(t), right = DailyPose.ReviewRight(t), perk = DailyPose.ReviewPerk(t);
+                double eyeLeft = DailyPose.Window(t, 0, .40, 1.58, 2.02);
+                double eyeRight = DailyPose.Window(t, 1.58, 2.02, 3.22, 3.82);
+                gaze = -eyeLeft + eyeRight;
+                turn = -1.05 * left + 1.05 * right;
+                tilt = -.068 * left + .070 * right + .012 * perk;
+                nod = -3.0 * perk + 2.4 * DailyPose.Window(t, 3.66, 3.82, 3.88, 4.06);
+                eyes = .9 * (DailyPose.Window(t, 2.58, 2.65, 2.67, 2.76)
+                    + DailyPose.Window(t, 4.14, 4.21, 4.23, 4.32));
+                wing = 2.6 * perk + 4.0 * Math.Max(left, right);
+                bend = .7 * wing;
+                break;
+            }
             case DailyGesture.DrowsyNod:
                 // 两次点头，第二次更深，惊醒时轻轻回弹。
                 double first = Pulse(t, .83, .90, .39);

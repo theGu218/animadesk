@@ -5,7 +5,7 @@ internal enum DailyGesture
     TailPeek, WingStretch, DrowsyNod,
     SlowBlink, HeadTilt, ShyGlance, TailSway, WingFlick,
     WeightShift, CuffTidy, BodyStretch, EyeRub, HappyHop,
-    Greet, Droop, Notice
+    Greet, Droop, Notice, Think, Review
 }
 
 internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, double Strength)
@@ -37,6 +37,8 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
         DailyGesture.Greet => 2250, // 含发尾/尾巴 0.24s 的跟随收势
         DailyGesture.Droop => 2950,
         DailyGesture.Notice => 2050, // 含发尾/尾巴 0.24s 的跟随收势
+        DailyGesture.Think => 3400, // 托腮思考：抬臂 0.52s、托腮停留到 2.56s、放手 3.12s、收势 3.4s
+        DailyGesture.Review => 4700, // 左右张望：看左 → 转到右 → 回正，含发尾/尾巴跟随
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -84,6 +86,21 @@ internal readonly record struct DailyPose(DailyGesture Kind, double Seconds, dou
     internal static double NoticePerk(double t) => Window(t, 0, .14, .22, .44);
     internal static double NoticeTilt(double t) => Window(t, .22, .52, 1.38, 1.78);
     internal static double NoticeBeat(double t) => Window(t, .66, .78, 1.28, 1.42) * Math.Sin((t - .64) * 11.0);
+
+    // ---- 托腮思考（Think）----
+    // 0~0.52s 右手抬到脸颊托住；0.14~2.40s 停留思考（头轻晃、偶尔慢眨）；2.20~2.62s 想到似地轻点一下头；
+    // 2.56~3.12s 手放下，3.12s 后头先回正，发尾/尾巴在 3.4s 前收稳。
+    internal static double ThinkRaise(double t) => Window(t, 0, .52, 2.56, 3.12);
+    internal static double ThinkEnvelope(double t) => Window(t, .14, .62, 2.40, 2.94);
+    internal static double ThinkRock(double t) => ThinkEnvelope(t) * Math.Sin((t - .64) * 2.6);
+    internal static double ThinkAha(double t) => Window(t, 2.20, 2.36, 2.42, 2.62);
+
+    // ---- 左右张望（Review）----
+    // 先挺一下，望向画面左侧（0.50s 到位，停到 1.48s），1.70~2.12s 转到画面右侧并停到 3.12s，3.72s 前回正。
+    // 视线比头早约 0.1s 到位。
+    internal static double ReviewLeft(double t) => Window(t, .08, .50, 1.48, 1.92);
+    internal static double ReviewRight(double t) => Window(t, 1.70, 2.12, 3.12, 3.72);
+    internal static double ReviewPerk(double t) => Window(t, 0, .22, 3.40, 4.02);
 
     private double HopWeight => Math.Clamp(Strength, 0.0, 1.0);
 

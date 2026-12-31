@@ -18,6 +18,8 @@ internal sealed partial class PoseRenderer
                 DailyGesture.Greet => .22 * DailyPose.GreetRaise(t),
                 DailyGesture.Droop => .28 * DailyPose.DroopEnvelope(t),
                 DailyGesture.Notice => .28 * DailyPose.NoticeTilt(t),
+                DailyGesture.Think => .20 * DailyPose.ThinkEnvelope(t) + .06 * DailyPose.ThinkRock(t),
+                DailyGesture.Review => .42 * (DailyPose.ReviewRight(t) - DailyPose.ReviewLeft(t)),
                 DailyGesture.WingStretch => -.55 * Pulse(t - .19, .64, 1.29, .78),
                 DailyGesture.DrowsyNod => .45 * Pulse(t, .83, .90, .39) -
                     .9 * Pulse(t - 1.12, 1, 1.34, .32) + .3 * Pulse(t - 2.62, .20, .22, .51),
