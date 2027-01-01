@@ -1,9 +1,17 @@
-"""把用原画首帧图生视频得到的「托腮思考」绿幕素材（in/v3）提取成 384x416 透明帧并打包图集。
+"""把「托腮」两套图生视频绿幕素材打包成 384x416 的 104 格图集。
 
-前置：decode.py 已把 in/gemini_6d902cb2.mp4 提帧到 in/v3/（240 张 1280x720 PNG，帧号 0001..0240）。
-新视频是 image-to-video：模型以原画站姿为首帧重新取景（人物整体放大约 1.15 倍、略偏上、横向比原画窄约 4%），
-这里用站姿帧（f1 与 f240）的实测外接框把视频帧重新映回原画 384x416 坐标（横纵非等比，恢复原画比例），
-再用 matte.key 抠绿幕（预乘 alpha 双线性采样，避免边缘黑边）。
+两套素材都以同一张原画站姿绿幕首帧作首帧和尾帧生成（124 帧 768P），经
+`turnleft/process_think_new.py decode/align` 解码、按首末站姿外接框拟合仿射映回原画
+384x416 坐标、matte.key 抠绿幕、按原画人物均值和方差做色调校正后得到 rgba 帧：
+- 认真思考（V6，夹下巴低头款，`turnleft/think_v6/rgba`）→ `animations/think-v3.png`（Think）
+- 托腮发呆（V4，歪头托腮放空款，`turnleft/think_v4/rgba`）→ `animations/daydream-v1.png`（Daydream）
+统一重建入口见 `turnleft/build_think_sheets.py`（含两套 marks / feather / 输出名）。
+
+打包：首尾各 `feather` 格与原画站姿做预乘 alpha 线性混合（端点残差仅 1~4px，纯混合已平滑；
+register 场与逐行校正等形变均实测否决——同姿势异渲染帧对上光流会发散撕裂出伪侧面），
+中间格按 marks 线性取帧；104 格 × 30ms = 3.12 秒，首末格与原画逐像素一致。
+
+`extract` 子命令为旧版（gemini_6d902cb2，in/v3 240 帧、站姿外接框固定映射）保留。
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,10 +20,11 @@ import sys
 import numpy as np
 from PIL import Image
 from matte import key
-from flight_pose import X, Y, rgba, smooth
-from pack_gestures import bridge, save
+from flight_pose import X, Y, pixels, rgba
+from pack_gestures import save
 
 HERE = Path(__file__).resolve().parent / 'in'
+TURN = Path(__file__).resolve().parent / 'turnleft'
 ROOT = Path(__file__).resolve().parents[2] / 'characters/gpt-dragon'
 CELL = (384, 416)
 
@@ -85,44 +94,54 @@ def match_tone(image, src_mean, src_std, dst_mean, dst_std, strength=.85):
     return Image.fromarray(np.clip(a + .5, 0, 255).astype(np.uint8), 'RGBA')
 
 
-def build(directory, count=104, columns=8, feather=2):
-    """托腮思考（v3，image-to-video）：f7 站姿 → 抬手抵下巴、托肘思考（中途慢眨两次）→ f108 收势站好。
-    104 帧 × 30ms = 3.12 秒（小于自主 emote 的 3.2 秒安全超时；动作约 1.09× 提速，基本保留原速）。"""
+def mix(a_pix, b_pix, t):
+    """预乘 alpha 空间的线性混合。不引入二次形变，避免半混合点凹陷。"""
+    return rgba(a_pix * (1 - t) + b_pix * t)
+
+
+def build(directory, count=104, columns=8, feather=10, mark_first=4, mark_last=123,
+          out_name='think-v3.png', preview_name='托腮思考-图生视频-预览.gif'):
+    """打包一套托腮图集（默认参数＝认真思考 V6：think_v6/rgba、marks 4..123、feather 10）。
+    托腮发呆 V4 用 mark_first=2, mark_last=122, out_name='daydream-v1.png',
+    preview_name='托腮发呆-预览.gif'（见 turnleft/build_think_sheets.py）。
+    104 格 × 30ms = 3.12 秒；首末格与原画逐像素一致，进出段为 feather 格纯线性混合。"""
     idle = Image.open(ROOT / 'spritesheet.png').convert('RGBA').crop((0, 0, 384, 416))
     first = Image.open(directory / 'rgba' / '0001.png').convert('RGBA')
     idle_mean, idle_std = _stats(idle)
     src_mean, src_std = _stats(first)
+    idle_pix = pixels(idle)
 
     def frame(n):
         with Image.open(directory / 'rgba' / f'{n:04}.png') as im:
             return match_tone(im.convert('RGBA'), src_mean, src_std, idle_mean, idle_std)
 
-    marks, timing = [7, 108], [5, count - 1 - feather]
+    timing = [feather, count - 1 - feather]
     images = []
     for i in range(count):
-        t = float(smooth(min(i, count - 1 - i) / feather))
-        if i < feather:
-            n = marks[0]
-        elif i > count - 1 - feather:
-            n = marks[-1]
+        d_in, d_out = i, count - 1 - i
+        if d_in < feather:
+            t = d_in / feather
+            cell = idle.copy() if t <= 0 else mix(idle_pix, pixels(frame(mark_first)), t)
+        elif d_out < feather:
+            t = d_out / feather
+            cell = idle.copy() if t <= 0 else mix(idle_pix, pixels(frame(mark_last)), t)
         else:
-            n = int(round(np.interp(i, timing, marks)))
-        p = frame(n)
-        images.append(bridge(idle, p, t) if t < 1 else p)
-    save(images, columns, 'think-v3.png')
+            cell = frame(int(round(np.interp(i, timing, (mark_first, mark_last)))))
+        images.append(cell)
+    save(images, columns, out_name)
     # 预览 GIF（白底）
     preview = []
     for im in images:
         bg = Image.new('RGBA', CELL, (246, 246, 252, 255))
         bg.alpha_composite(im)
         preview.append(bg.convert('RGB'))
-    preview[0].save(ROOT / '托腮思考-图生视频-预览.gif', save_all=True,
+    preview[0].save(ROOT / preview_name, save_all=True,
                     append_images=preview[1:], duration=30, loop=0)
-    print('preview gif saved', count, 'frames')
+    print('preview gif saved', count, 'frames ->', preview_name)
 
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'extract':
         extract(HERE / 'v3')
     elif len(sys.argv) > 1 and sys.argv[1] == 'build':
-        build(HERE / 'v3')
+        build(TURN / 'think_v6')
