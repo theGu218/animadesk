@@ -10,7 +10,7 @@ namespace AnimaDesk.Core.Logic;
 /// 移动窗口并切换动画；拖拽与一次性互动通过 BeginDrag / UpdateDrag / EndDrag /
 /// NotifyOneShotStarted / NotifyOneShotCompleted 通知大脑。
 /// </summary>
-public sealed class AutonomousPetBrain
+public sealed partial class AutonomousPetBrain
 {
     /// <summary>脚底高度比例，与 PetBodyState.FootY 严格一致：站立时 Top = surface.TopY - Height * FootRatio。</summary>
     public const double FootRatio = 0.965;
@@ -194,7 +194,7 @@ public sealed class AutonomousPetBrain
     internal bool Poke(long now)
     {
         if (_phase is PetBehaviorPhase.Sleep or PetBehaviorPhase.Dragged) return false;
-        _rhythm.Interact();
+        RecordInteraction();
         var reaction = Personality.Poke(now, _random);
         return reaction is { } kind && (_phase == PetBehaviorPhase.Idle || DailyPose.HasValue) && PlayDaily(kind);
     }
@@ -203,7 +203,7 @@ public sealed class AutonomousPetBrain
     {
         CancelRoutine();
         if (!CanPlayDaily) return false;
-        _rhythm.Interact();
+        RecordInteraction();
         if (DailyPose != null)
         {
             if (_queuedDaily == null)
@@ -268,6 +268,7 @@ public sealed class AutonomousPetBrain
     internal void UpdateClock(PetSettings settings, DateTime local, long now)
     {
         Personality.Update(settings, local.Hour, now);
+        _attentionTime = now;
         _rhythm.UpdateClock(local, now, settings.NightSleepEnabled, _random);
     }
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
@@ -327,7 +328,7 @@ public sealed class AutonomousPetBrain
         _random = random ?? new Random();
         // 即将合书时可能只做回弹，播放器不会进入 HoldingPose。
         Personality.Patted += CancelRoutine;
-        Personality.Patted += () => _rhythm.Interact();
+        Personality.Patted += () => RecordInteraction();
         _decisionMs = RollIdleInterval();
     }
 
@@ -409,7 +410,7 @@ public sealed class AutonomousPetBrain
     /// <summary>进入 Dragged：清空速度与平台绑定，记录抓起位置。</summary>
     public void BeginDrag(double left, double top)
     {
-        _rhythm.Interact(wake: _phase == PetBehaviorPhase.Sleep);
+        RecordInteraction(wake: _phase == PetBehaviorPhase.Sleep);
         CancelRoutine();
         Nearby = null;
         _parked = false;
@@ -438,7 +439,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void EndDrag(WorldSnapshot world, bool windowPerchEnabled)
     {
-        _rhythm.Interact();
+        RecordInteraction();
         Nearby = null;
         if (_roamNearby)
         {
@@ -522,7 +523,7 @@ public sealed class AutonomousPetBrain
     /// </summary>
     public void NotifyOneShotStarted(PetActionState state)
     {
-        _rhythm.Interact();
+        RecordInteraction();
         CancelRoutine();
         if (_phase is PetBehaviorPhase.Dragged or PetBehaviorPhase.Fall
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
@@ -558,7 +559,7 @@ public sealed class AutonomousPetBrain
     {
         if (_phase != PetBehaviorPhase.Dragged && double.IsFinite(targetCenterX) && ValidSurface(targetSurface))
         {
-            _rhythm.Interact();
+            RecordInteraction();
             if (Nearby != null) StartNearbyFlight();
             else StartFly(targetSurface, targetCenterX);
         }
@@ -590,7 +591,7 @@ public sealed class AutonomousPetBrain
     public void WakeUp()
     {
         if (_phase != PetBehaviorPhase.Sleep) return;
-        _rhythm.Interact(wake: true);
+        RecordInteraction(wake: true);
         _rhythm.SleepingSince = null;
         if (_currentAnim is PetActionState.CurlUp or PetActionState.Sleep &&
             _availableAnimations?.Contains(PetActionState.Wake) == true)
@@ -1567,7 +1568,7 @@ public sealed class AutonomousPetBrain
 
     internal bool TryNearbyFlight()
     {
-        _rhythm.Interact();
+        RecordInteraction();
         return StartNearbyFlight();
     }
 

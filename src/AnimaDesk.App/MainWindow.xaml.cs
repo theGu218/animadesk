@@ -237,6 +237,7 @@ public partial class MainWindow : Window
         else
         {
             UnhookRendering();
+            _brain?.SuspendAttention();
             _stopwatch.Stop();
             _slicer.TrimIdle(Environment.TickCount64, immediate: true);
             _bubble?.Hide();
@@ -313,7 +314,8 @@ public partial class MainWindow : Window
             deltaMs = 250.0;
 
         _worldAgeMs += deltaMs;
-        if (_worldAgeMs >= CaptureIntervalMs)
+        bool sampleAttention = _worldAgeMs >= CaptureIntervalMs;
+        if (sampleAttention)
         {
             CaptureWorld();
             _slicer.TrimIdle(Environment.TickCount64);
@@ -324,6 +326,7 @@ public partial class MainWindow : Window
         // 先结束上一帧的动作，让互动完成回调在本帧就能恢复悬停，避免闪过站立帧。
         if (_brain.ShouldAdvanceTimeline(_player.CurrentState)) _player.Advance(deltaMs);
         _brain.HoldingPose = _player.Patting;
+        if (sampleAttention) ObserveAttention();
         var prevPhase = _brain.Phase;
         var step = _brain.Step(
             deltaMs,
@@ -420,6 +423,21 @@ public partial class MainWindow : Window
             else
                 _bubble.Follow(ReadPhysicalBounds(), _selfHwnd, Opacity, Environment.TickCount64);
         }
+    }
+
+    private void ObserveAttention()
+    {
+        if (_brain is null) return;
+        if (_isPointerDown || _contextMenu.IsOpen)
+        {
+            _brain.SuspendAttention();
+            return;
+        }
+        (double X, double Y)? cursor = null;
+        if (_settings.GazeFollowEnabled && !_settings.ClickThroughEnabled &&
+            Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y))
+            cursor = (x, y);
+        _brain.ObserveAttention(_settings, Environment.TickCount64, cursor);
     }
 
     private void Speak(CompanionMoment moment)
