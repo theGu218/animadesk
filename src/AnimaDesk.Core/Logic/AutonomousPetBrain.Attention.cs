@@ -2,7 +2,7 @@ using AnimaDesk.Core.Models;
 
 namespace AnimaDesk.Core.Logic;
 
-internal enum AttentionCue { None, Approach, Welcome, Glance, Noticed }
+internal enum AttentionCue { None, Approach, Welcome, Glance, Noticed, WalkCloser }
 
 public sealed partial class AutonomousPetBrain
 {
@@ -79,6 +79,25 @@ public sealed partial class AutonomousPetBrain
         return false;
     }
 
+    private bool CanWalkBothWays => _availableAnimations?.Contains(PetActionState.RunLeft) == true &&
+        _availableAnimations.Contains(PetActionState.RunRight);
+
+    // 只在家门口考虑短途往返。鼠标只用于起步选一次目标，返程沿用散步和可取消的后续动作。
+    private bool TryWalkCloser((double X, double Y) point)
+    {
+        if (Nearby is not { } home || !CanWalkBothWays || !home.Screen.ContainsPoint(point.X, point.Y) ||
+            Math.Abs(_left - home.HomeLeft) >= 1 || Math.Abs(_top - home.HomeTop) >= 1) return false;
+        double dx = point.X - CenterX;
+        double distance = Math.Min(_width * .65, Math.Abs(dx) - _width * .8);
+        if (distance < 40) return false;
+        double target = Math.Clamp(_left + Math.Sign(dx) * distance, home.Bounds.Left, home.Bounds.Right);
+        if (Math.Abs(target - _left) < 40 || _random.NextDouble() >= .2) return false;
+        StartWalk(target + _width / 2);
+        _lastChoice = PetActionState.RunRight;
+        _followUp = new(Routine.ReturnHome, 0);
+        return true;
+    }
+
     // 只从站稳的空闲状态发起，跳过忙碌期间的机会。自动回应不刷新 P3 入睡保护。
     internal AttentionCue ObserveAttention(PetSettings settings, long now, (double X, double Y)? cursor,
         long? idleMs = null, bool blocked = false)
@@ -115,6 +134,8 @@ public sealed partial class AutonomousPetBrain
             if (!due || idleMs is not (>= 0 and <= 60_000) ||
                 _random.NextDouble() >= (gentle ? .5 : .8)) return AttentionCue.None;
             _lastResponse = now;
+            if (!gentle && settings.Choice == ParkingChoice.Nearby && cursor is { } point && TryWalkCloser(point))
+                return AttentionCue.WalkCloser;
             bool glance = gentle || _random.NextDouble() < .8;
             StartDaily(glance ? DailyGesture.ShyGlance : DailyGesture.Greet);
             _watching = glance;

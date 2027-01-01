@@ -386,6 +386,7 @@ public sealed partial class AutonomousPetBrain
 
     private void ResetNearbyArea(WorldSnapshot world, double homeLeft, double homeTop)
     {
+        if (_followUp?.Kind == Routine.ReturnHome) CancelRoutine();
         if (_phase is PetBehaviorPhase.Walk or PetBehaviorPhase.Fly)
         {
             _parked = true;
@@ -766,7 +767,7 @@ public sealed partial class AutonomousPetBrain
     // ---------- 自主短片段 ----------
 
     // 自主决策最多预留一步。收腿或散步回正期间只保留意图，站稳后才开始计时。
-    private enum Routine { AfterStudy, SleepyYawn, AfterWalk }
+    private enum Routine { AfterStudy, SleepyYawn, AfterWalk, ReturnHome }
     private readonly record struct FollowUp(Routine Kind, double Sample);
     private FollowUp? _followUp;
     private const double RoutinePauseMs = 500;
@@ -802,6 +803,7 @@ public sealed partial class AutonomousPetBrain
         return kind switch
         {
             Routine.AfterStudy => true,
+            Routine.ReturnHome => Nearby != null && CanWalkBothWays,
             Routine.SleepyYawn => Personality.IsNight && CanYawn,
             Routine.AfterWalk => Nearby != null || _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
                 FindById(surfaces, id) is { } s && (s.Kind == SurfaceKind.TaskbarFloor || s.Width >= _width),
@@ -829,7 +831,12 @@ public sealed partial class AutonomousPetBrain
         if (_followUp is { } next)
         {
             _followUp = null;
-            if (next.Kind == Routine.SleepyYawn)
+            if (next.Kind == Routine.ReturnHome)
+            {
+                StartWalk(Nearby!.HomeLeft + _width / 2);
+                _lastChoice = PetActionState.RunRight;
+            }
+            else if (next.Kind == Routine.SleepyYawn)
             {
                 // 和单发哈欠共用冷却和完成回调，绝不走哄睡流程。
                 _lastChoice = PetActionState.Yawn;
@@ -1347,7 +1354,12 @@ public sealed partial class AutonomousPetBrain
         _phase = PetBehaviorPhase.Idle;
         _vx = 0.0;
         _vy = 0.0;
-        _decisionMs = _followUp != null ? RoutinePauseMs : RollIdleInterval();
+        _decisionMs = _followUp?.Kind switch
+        {
+            Routine.ReturnHome => 2000,
+            null => RollIdleInterval(),
+            _ => RoutinePauseMs
+        };
     }
 
     private void LeaveSeat()

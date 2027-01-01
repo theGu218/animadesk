@@ -19,6 +19,85 @@ public static partial class Program
             return b;
         }
 
+        Run("关注：右上角同高度走近，目标不跟随，停留后回家，途中能被拖走或切换安静", () =>
+        {
+            var dual = new WorldSnapshot([new ScreenRect(-1920, -100, 0, 940), new ScreenRect(0, 0, 1920, 1040)], []);
+            foreach (var test in new[] { "右上角", "负坐标", "拖走", "安静", "关闭跟随", "穿透", "跨屏", "太近", "原地", "缺步态" })
+            {
+                var s = new PetSettings { Choice = test == "原地" ? ParkingChoice.Stand : ParkingChoice.Nearby,
+                    GazeFollowEnabled = test != "关闭跟随", ClickThroughEnabled = test == "穿透", AllowNearbyFlight = false };
+                double x = test == "负坐标" ? -210 : 1710;
+                var b = new AutonomousPetBrain(x, 16, 192, 208, new ScriptedRandom())
+                    { DailyGesturesEnabled = true, RecordedWalkEnabled = true };
+                var available = clips.ToHashSet();
+                if (test == "缺步态") available.Remove(PetActionState.RunRight);
+                b.RestoreParking(s, dual, available);
+                b.UpdateClock(s, morning, 0);
+                double pointer = test switch { "跨屏" => -600, "太近" => x + 5, _ => x - 800 };
+                b.ObserveAttention(s, 0, (pointer, 400), 0);
+                b.ObserveAttention(s, 480000, (pointer, 400), 0);
+                if (test is not ("右上角" or "负坐标" or "拖走" or "安静"))
+                {
+                    Eq(PetBehaviorPhase.Emote, b.Phase, "改用原地回应 " + test);
+                    continue;
+                }
+                Eq(PetBehaviorPhase.Walk, b.Phase, "开始走近 " + test);
+                int pause = 0;
+                bool returning = false;
+                for (int i = 1; i <= 220; i++)
+                {
+                    b.ObserveAttention(s, 480000 + i * 50, (x + 200, 400), 10);
+                    var step = b.Step(50, dual, s.Mode, false, false, available);
+                    Near(16, step.Top, .01, "不飞不下落");
+                    True(step.Phase is PetBehaviorPhase.Idle or PetBehaviorPhase.Walk, "只走动或停留");
+                    True(step.Left >= x - 126 && step.Left <= x + .01, "不追鼠标不越界");
+                    if (step.Left >= x - 40) continue;
+                    if (test == "拖走")
+                    {
+                        b.BeginDrag(80, 700);
+                        b.EndDrag(dual, false);
+                        for (int j = 0; j < 60; j++) b.Step(100, dual, s.Mode, false, false, available);
+                        Near(80, b.Body.Left, .01, "拖动后在新家");
+                        Near(700, b.Nearby!.HomeTop, .01, "拖动后认新家");
+                        break;
+                    }
+                    if (test == "安静")
+                    {
+                        for (int j = 0; j < 60; j++) b.Step(100, dual, CompanionMode.Quiet, false, false, available);
+                        Near(step.Left, b.Body.Left, .01, "安静时停止");
+                        break;
+                    }
+                    if (step.Phase == PetBehaviorPhase.Idle) pause += 50;
+                    else if (pause > 0) returning = true;
+                }
+                if (test == "拖走") Near(80, b.Body.Left, .01, "已拖动");
+                else if (test == "安静") True(b.Body.Left < x - 40, "没有强制回家");
+                else
+                {
+                    True(pause >= 1000 && returning, "走近后停一会再回家");
+                    Near(x, b.Body.Left, .01, "按原高度回家");
+                }
+            }
+        });
+
+        Run("关注：空间不足不向反方向绕行，左上角能向右走近", () =>
+        {
+            foreach (int width in new[] { 430, 1920 })
+            {
+                var screen = new WorldSnapshot([new ScreenRect(0, 0, width, 1040)], []);
+                var s = new PetSettings { Choice = ParkingChoice.Nearby };
+                var b = new AutonomousPetBrain(0, 16, 192, 208, new ScriptedRandom()) { DailyGesturesEnabled = true };
+                b.RestoreParking(s, screen, clips);
+                b.UpdateClock(s, morning, 0);
+                b.ObserveAttention(s, 0, (400, 500), 0);
+                var cue = b.ObserveAttention(s, 480000, (400, 500), 0);
+                Eq(width == 430 ? AttentionCue.Glance : AttentionCue.WalkCloser, cue, "按可用空间决定");
+                for (int i = 0; i < 20; i++) b.Step(100, screen, s.Mode, false, false, clips);
+                if (width == 430) Near(0, b.Body.Left, .01, "没有足够空间");
+                else True(b.Body.Left > 40, "朝右走近");
+            }
+        });
+
         Run("关注：模拟八小时，分别统计三档机会和实际回应", () =>
         {
             int previous = 0;

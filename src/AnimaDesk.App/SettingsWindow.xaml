@@ -191,11 +191,12 @@
                         <TextBlock Text="可调至 50%～200%。也可以按住 Ctrl，在桌宠上滚动鼠标滚轮。" Style="{StaticResource Hint}"/>
                         <Border Style="{StaticResource Rule}"/>
                         <CheckBox x:Name="Gaze" Content="眼神跟随鼠标"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="关闭后，她不会因鼠标靠近而歪头，也不会朝鼠标走近。"/>
                         <CheckBox x:Name="Through" Content="鼠标穿透"/>
                         <TextBlock Style="{StaticResource Hint}" Text="开启后，鼠标会直接点击她身后的窗口。右键系统托盘里的小龙图标，取消勾选“鼠标穿透”即可恢复互动。"/>
                         <Border Style="{StaticResource Rule}" Margin="0,14,0,8"/>
                         <CheckBox x:Name="Bubbles" Content="偶尔用文字回应"/>
-                        <TextBlock Style="{StaticResource Hint}" Text="摸头时轻声回应。安静陪伴时不会主动冒泡。"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="摸头或久别回来时偶尔说句话。安静陪伴时不会主动冒泡。"/>
                         <CheckBox x:Name="Remember" Content="记住阅读和编程偏好" Margin="0,6,0,0"/>
                         <TextBlock Style="{StaticResource Hint}" Text="只在本机记录你更常点播哪种动作。关闭后清除这项偏好。"/>
                     </StackPanel>
