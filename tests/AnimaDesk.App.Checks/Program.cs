@@ -769,6 +769,27 @@ internal static partial class Program
             var player = Field<SpriteTimelinePlayer>(pet, "_player");
             const BindingFlags nonPublic = BindingFlags.NonPublic | BindingFlags.Instance;
             void Invoke(string method, params object[] args) => typeof(MainWindow).GetMethod(method, nonPublic)!.Invoke(pet, args);
+            // 在隔离窗口走实际点击入口，用当前呈现的动作核对重复点击和安抚。
+            var poseProperty = typeof(AutonomousPetBrain).GetProperty("DailyPose", nonPublic)!;
+            string? ClickPet(bool head = false, bool allow = true)
+            {
+                typeof(MainWindow).GetField("_pointerDownOnHead", nonPublic)!.SetValue(pet, head);
+                Invoke("EndPointerInteraction", allow);
+                for (int i = 0; i < 6; i++)
+                    brain.Step(50, emptyWorld, CompanionMode.Quiet, false, false, available);
+                var pose = poseProperty.GetValue(brain);
+                return pose?.GetType().GetProperty("Kind")!.GetValue(pose)?.ToString();
+            }
+            brain.SetParkingMode(ParkingMode.StandInPlace, emptyWorld, false);
+            for (int i = 0; i < 12; i++)
+                brain.Step(100, emptyWorld, CompanionMode.Quiet, false, false, available);
+            ClickPet(allow: false);
+            for (int i = 0; i < 3; i++)
+                Check(ClickPet() != "Droop", "取消点击不能算作戳身");
+            Check(ClickPet() == "Droop", "第 4 次戳身应垂翅");
+            Check(ClickPet(head: true) == "SlowBlink", "摸头安抚后温和回应");
+            brain.SetParkingMode(originalMode, emptyWorld, true);
+            Console.WriteLine("情绪：隔离窗口取消点击、连续戳身和摸头安抚通过");
             foreach (var activity in new[] { PetActionState.ReadBook, PetActionState.Coding })
             {
                 Invoke("PlayInteraction", activity);

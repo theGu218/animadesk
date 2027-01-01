@@ -36,13 +36,6 @@ public partial class MainWindow : Window
         DailyGesture.HeadTilt
     ];
 
-    private static readonly DailyGesture[] BodyPokeReactions =
-    [
-        DailyGesture.HappyHop,
-        DailyGesture.Greet,
-        DailyGesture.HeadTilt
-    ];
-
     private readonly CharacterManifest _manifest;
     private readonly PetSettings _settings;
     private readonly SettingsStore _settingsStore;
@@ -707,18 +700,29 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (wasHeadPat && _brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
+            long now = Environment.TickCount64;
+            if (!wasHeadPat)
             {
-                _brain.Personality.Pat(Environment.TickCount64);
+                if (_brain.Poke(now))
+                {
+                    _player.CancelHeadPat();
+                    ResetIdleEffects();
+                }
+                return;
+            }
+
+            _brain.Personality.Pat(now);
+            if (_brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
+            {
                 Speak(CompanionMoment.Pat);
                 // 刚切入或即将合书时也保留学习进度。没有剩余安全姿势时只做轻微回弹。
                 if (_player.RequestHeadPat() || _brain.Phase == PetBehaviorPhase.Activity)
                     return;
             }
 
-            // 区分摸头（上半身）与戳身体（下半身）的轻快回应，改用网格小动作。
-            var pool = wasHeadPat ? HeadPatReactions : BodyPokeReactions;
-            PlayDailyReaction(pool[_rng.Next(pool.Length)]);
+            if (_brain.Phase == PetBehaviorPhase.Idle || _brain.DailyPose.HasValue)
+                PlayDailyReaction(_brain.Personality.Upset > 0 ? DailyGesture.SlowBlink :
+                    HeadPatReactions[_rng.Next(HeadPatReactions.Length)]);
         }
     }
 

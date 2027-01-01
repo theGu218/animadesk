@@ -36,7 +36,7 @@ public static partial class Program
         RunBrainUpgradeTests();
         RunHeadPatTests(manifest);
         RunPersonalityTests();
-        RunMoodChecks();
+        RunMoodChecks(manifest);
         RunCadenceChecks(manifest);
         RunLifeRhythmChecks(manifest);
         RunDailyRhythmChecks(manifest);

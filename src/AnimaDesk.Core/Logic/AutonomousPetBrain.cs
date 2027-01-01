@@ -190,6 +190,15 @@ public sealed class AutonomousPetBrain
         ? new(kind, _dailyElapsed / 1000, _queuedDaily == null ? 1 : SmoothStep(_emoteMs / _releaseMs))
         : null;
 
+    // 正在学习或移动时也能感知点击，但不打断正在进行的动作。
+    internal bool Poke(long now)
+    {
+        if (_phase is PetBehaviorPhase.Sleep or PetBehaviorPhase.Dragged) return false;
+        _rhythm.Interact();
+        var reaction = Personality.Poke(now, _random);
+        return reaction is { } kind && (_phase == PetBehaviorPhase.Idle || DailyPose.HasValue) && PlayDaily(kind);
+    }
+
     internal bool PlayDaily(DailyGesture kind)
     {
         CancelRoutine();
