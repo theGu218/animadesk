@@ -407,11 +407,11 @@ public static partial class Program
             True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
             True(!seen.Contains(DailyGesture.Notice), "新消息提醒预演仅手动点播");
             True(!seen.Contains(DailyGesture.Think) && !seen.Contains(DailyGesture.Review),
-                "托腮思考与左右张望走手势池（本场景未加载手势图集）");
+                "托腮发呆与左右张望走手势池（本场景未加载手势图集）");
             Eq(Enum.GetValues<DailyGesture>().Length - 6, seen.Count, "其余普通日常动作均可被选中");
         });
 
-        Run("绑定网格后自主选中：托腮思考走图生视频图册，左右张望走原画网格小动作", () =>
+        Run("绑定网格后自主选中：托腮发呆走图生视频图册，左右张望走原画网格小动作", () =>
         {
             var b = NewBrain(new Random(711));
             LandOn(b, floor, world, true, 800);
@@ -426,7 +426,7 @@ public static partial class Program
                 True(step.RequestedAnimation != PetActionState.Review, "左右张望不应再请求旧 Review 图册");
                 if (b.DailyPose is { Kind: DailyGesture.Review }) reviewGrid = true;
             }
-            True(thinkSheet, "托腮思考应以 Think 图册（原画首帧图生视频版）播放");
+            True(thinkSheet, "托腮发呆应以 Think 图册（原画首帧图生视频版）播放");
             True(reviewGrid, "左右张望应以原画网格小动作播放");
         });
 

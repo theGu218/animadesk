@@ -748,6 +748,13 @@ internal static partial class Program
             var originalMode = cfg.Parking;
             cfg.Parking = ParkingMode.StandInPlace;
             CheckDaily(pet, model, brain, dailyMenu);
+            var daydream = actionItems.SingleOrDefault(i => i.Header.ToString() == "托腮发呆");
+            Check(daydream != null, "互动小动作菜单缺少托腮发呆");
+            daydream!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Invoke("OnTick", pet, EventArgs.Empty);
+            Check(Field<SpriteTimelinePlayer>(pet, "_player").CurrentState == PetActionState.Think,
+                "托腮发呆应点播原有图集");
+            Console.WriteLine("托腮发呆菜单名称与点播通过");
             Invoke("PlayInteraction", PetActionState.SitDangle);
             Invoke("OnTick", pet, EventArgs.Empty);
             var extraEyes = Field<SpriteTimelinePlayer>(pet, "_flightEyes");

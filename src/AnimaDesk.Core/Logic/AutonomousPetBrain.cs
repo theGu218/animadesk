@@ -35,7 +35,7 @@ public sealed partial class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
-    // 思考沿用原画首帧图生视频的 think-v3 图集；转身张望在绑定原画网格时转为 DailyGesture.Review（左右张望，60fps 网格）。
+    // 托腮发呆沿用原画首帧图生视频的 think-v3 图集；转身张望在绑定原画网格时转为 DailyGesture.Review（左右张望，60fps 网格）。
     // 未绑定网格或旧清单时仍回退到 Think/Review 图集。
     private static readonly PetActionState[] Gestures =
         { PetActionState.Think, PetActionState.Review };
@@ -230,7 +230,7 @@ public sealed partial class AutonomousPetBrain
     }
 
     // 垂翅委屈只用于手动点播或连续戳身后的回应；新消息提醒是手动预演动作；
-    // 思考（图册）与左右张望（网格）由 Gestures 池单独抽取（安静模式更偏爱），不混进随机日常池，避免重复计入。
+    // 托腮发呆（图册）与左右张望（网格）由 Gestures 池单独抽取（安静模式更偏爱），不混进随机日常池，避免重复计入。
     private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
 
     private static DailyGesture[] BuildDailyChoices()
