@@ -428,7 +428,7 @@ public partial class MainWindow : Window
     private void ObserveAttention()
     {
         if (_brain is null) return;
-        if (_isPointerDown || _contextMenu.IsOpen || _settings.Mode == CompanionMode.Quiet ||
+        if (_settings.Mode == CompanionMode.Quiet ||
             _brain.Phase == PetBehaviorPhase.Sleep)
         {
             _brain.SuspendAttention();
@@ -438,7 +438,8 @@ public partial class MainWindow : Window
         if (_settings.GazeFollowEnabled && !_settings.ClickThroughEnabled &&
             Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y))
             cursor = (x, y);
-        var cue = _brain.ObserveAttention(_settings, Environment.TickCount64, cursor, Win32WindowHelper.InputIdleMs());
+        var cue = _brain.ObserveAttention(_settings, Environment.TickCount64, cursor,
+            Win32WindowHelper.InputIdleMs(), _isPointerDown || _contextMenu.IsOpen);
         if (cue == AttentionCue.Welcome) Speak(CompanionMoment.Welcome);
     }
 
@@ -1055,6 +1056,17 @@ public partial class MainWindow : Window
         panel.Nearby.Click += (_, _) => SetParkingMode(ParkingChoice.Nearby);
         panel.Perch.Click += (_, _) => SetWindowPerch(panel.Perch.IsChecked == true);
         panel.Flight.Click += (_, _) => SetRandomFlight(panel.Flight.IsChecked == true);
+        void SetAttention(AttentionFrequency value)
+        {
+            if (_settings.Attention == value) return;
+            _settings.Attention = value;
+            _brain?.SuspendAttention();
+            SaveSettingsSafe();
+            SyncMenus();
+        }
+        panel.AttentionRare.Click += (_, _) => SetAttention(AttentionFrequency.Occasional);
+        panel.AttentionNormal.Click += (_, _) => SetAttention(AttentionFrequency.Moderate);
+        panel.AttentionOften.Click += (_, _) => SetAttention(AttentionFrequency.Frequent);
         panel.NightSleep.Click += (_, _) =>
         {
             _settings.NightSleepEnabled = panel.NightSleep.IsChecked == true;
@@ -1113,6 +1125,8 @@ public partial class MainWindow : Window
             _settings.AllowStandingFlight = defaults.AllowStandingFlight;
             _settings.AllowNearbyFlight = defaults.AllowNearbyFlight;
             _settings.NightSleepEnabled = defaults.NightSleepEnabled;
+            _settings.Attention = defaults.Attention;
+            _brain?.SuspendAttention();
             _brain?.UpdateClock(_settings, DateTime.Now, Environment.TickCount64);
             _settings.WindowPerchEnabled = defaults.WindowPerchEnabled;
             if (_settings.Choice != defaults.Choice)
@@ -1150,6 +1164,7 @@ public partial class MainWindow : Window
     private void SetCompanionMode(CompanionMode mode)
     {
         _settings.Mode = mode;
+        if (mode == CompanionMode.Quiet) _brain?.SuspendAttention();
         SaveSettingsSafe();
         SyncMenus();
     }

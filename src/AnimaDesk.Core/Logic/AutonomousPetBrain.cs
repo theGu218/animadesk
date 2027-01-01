@@ -204,6 +204,12 @@ public sealed partial class AutonomousPetBrain
         CancelRoutine();
         if (!CanPlayDaily) return false;
         RecordInteraction();
+        BlendDaily(kind);
+        return true;
+    }
+
+    private void BlendDaily(DailyGesture kind)
+    {
         if (DailyPose != null)
         {
             if (_queuedDaily == null)
@@ -211,11 +217,11 @@ public sealed partial class AutonomousPetBrain
             _queuedDaily = kind;
         }
         else StartDaily(kind);
-        return true;
     }
 
     private void StartDaily(DailyGesture kind)
     {
+        _watching = false;
         _dailyElapsed = 0;
         _queuedDaily = null;
         _lastDaily = kind;
@@ -232,7 +238,8 @@ public sealed partial class AutonomousPetBrain
         var all = Enum.GetValues<DailyGesture>();
         var list = new List<DailyGesture>(all.Length);
         foreach (var kind in all)
-            if (kind is not (DailyGesture.Droop or DailyGesture.Notice or DailyGesture.Think or DailyGesture.Review))
+            if (kind is not (DailyGesture.Droop or DailyGesture.Notice or DailyGesture.Think or DailyGesture.Review
+                or DailyGesture.Greet or DailyGesture.ShyGlance))
                 list.Add(kind);
         return list.ToArray();
     }
@@ -245,7 +252,7 @@ public sealed partial class AutonomousPetBrain
         int playfulBonus = (int)Math.Round(2 * Playfulness);
         int Weight(DailyGesture kind) => kind == _lastDaily ? 0 : kind switch
         {
-            DailyGesture.HappyHop or DailyGesture.Greet when Drowsiness >= .5 || Personality.Upset > 0 => 0,
+            DailyGesture.HappyHop when Drowsiness >= .5 || Personality.Upset > 0 => 0,
             DailyGesture.SlowBlink => tiredWeight + calmBonus,
             DailyGesture.CuffTidy => 1 + calmBonus,
             DailyGesture.DrowsyNod or DailyGesture.EyeRub => tiredWeight,
@@ -577,6 +584,7 @@ public sealed partial class AutonomousPetBrain
             or PetBehaviorPhase.WingCatch or PetBehaviorPhase.Fly)
             return;
         if (_phase == PetBehaviorPhase.Sleep) return;
+        SuspendAttention();
         _rhythm.SleepingSince = null;
         _phase = PetBehaviorPhase.Sleep;
         _sleepStage = PetActionState.Sleep;
@@ -765,7 +773,7 @@ public sealed partial class AutonomousPetBrain
     private const double AutoEmoteTimeoutMs = 3200;
     private static readonly DailyGesture[] StudyFinishes = [DailyGesture.BodyStretch, DailyGesture.CuffTidy];
     private static readonly DailyGesture[] RelaxedGestures =
-        [DailyGesture.SlowBlink, DailyGesture.TailSway, DailyGesture.WeightShift, DailyGesture.WingFlick, DailyGesture.ShyGlance];
+        [DailyGesture.SlowBlink, DailyGesture.TailSway, DailyGesture.WeightShift, DailyGesture.WingFlick];
     private static readonly DailyGesture[] WalkFinishes = [DailyGesture.TailSway, DailyGesture.WingFlick, DailyGesture.HeadTilt];
 
     private bool CanYawn => _yawnCooldownMs <= 0 && _availableAnimations?.Contains(PetActionState.Yawn) == true;

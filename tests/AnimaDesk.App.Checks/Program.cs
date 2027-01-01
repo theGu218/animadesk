@@ -976,6 +976,17 @@ internal static partial class Program
                 control.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             }
             Preview(panel, "behavior");
+            Check(panel.FindName("AttentionNormal") is RadioButton { IsChecked: true }, "主动关注默认适中");
+            string? AttentionSaved()
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(store.FilePath));
+                return json.RootElement.GetProperty("Attention").GetString();
+            }
+            Click("AttentionRare");
+            Check(AttentionSaved() == "Occasional", "偶尔应即时保存");
+            var originalFrequency = store.Load().Frequency;
+            Click("AttentionOften");
+            Check(AttentionSaved() == "Frequent" && store.Load().Frequency == originalFrequency, "关注与活动独立");
             Check(panel.FindName("NightSleep") is CheckBox { IsChecked: true }, "行为偏好缺少默认开启的夜间作息");
             bool NightSleepSaved()
             {
@@ -989,6 +1000,7 @@ internal static partial class Program
             Flush();
             panel = app.Windows.OfType<Window>().Single(w => w != pet);
             Check(!Find<CheckBox>("NightSleep").IsChecked.GetValueOrDefault(), "重开保留夜间偏好");
+            Check(Find<RadioButton>("AttentionOften").IsChecked == true, "重开保留主动关注");
             var parking = context.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "停放模式");
             var near = parking.Items.OfType<MenuItem>().SingleOrDefault(i => i.Header.ToString() == "附近活动");
             Check(near != null, "附近活动缺少右键入口");
@@ -1027,6 +1039,8 @@ internal static partial class Program
             Click("ResetPage");
             Click("Nearby");
             Check(NightSleepSaved() && Find<CheckBox>("NightSleep").IsChecked == true, "恢复行为默认值也恢复夜间作息");
+            Check(AttentionSaved() == "Moderate" && Find<RadioButton>("AttentionNormal").IsChecked == true, "重置主动关注");
+            Console.WriteLine("三档主动关注、独立保存、重开与重置通过");
             Console.WriteLine("夜间作息开关、重开面板和恢复默认通过");
             Check(store.Load().ActiveFlightPreference && Find<CheckBox>("Flight").IsChecked == true, "重置恢复附近飞行");
             Console.WriteLine("附近活动三入口、独立飞行偏好、暂停停靠、外出保存和重新启动回家通过");
@@ -1045,6 +1059,7 @@ internal static partial class Program
             Click("Perch");
             Check(!store.Load().WindowPerchEnabled, "窗沿开关写盘");
             Click("Quiet");
+            Check(!Find<RadioButton>("AttentionOften").IsEnabled, "安静陪伴暂停主动关注");
             Check(cfg.AllowRandomFlight && !cfg.AllowStandingFlight && !Find<CheckBox>("Flight").IsEnabled, "安静时保留两套偏好");
             Preview(panel, "custom");
             var frequency = context.Items.OfType<MenuItem>().Single(i => i.Header.ToString() == "活跃频率");

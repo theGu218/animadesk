@@ -403,13 +403,12 @@ public static partial class Program
                 Near(800, b.Body.CenterX, .01, "不移动");
             }
             True(seen.Count >= 12, "应包含新增的四个全身动作");
-            True(seen.Contains(DailyGesture.Greet), "挥手可被自主选中");
+            True(!seen.Contains(DailyGesture.Greet) && !seen.Contains(DailyGesture.ShyGlance), "安静时不主动招呼");
             True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
             True(!seen.Contains(DailyGesture.Notice), "新消息提醒预演仅手动点播");
             True(!seen.Contains(DailyGesture.Think) && !seen.Contains(DailyGesture.Review),
                 "托腮思考与左右张望走手势池（本场景未加载手势图集）");
-            Eq(Enum.GetValues<DailyGesture>().Length - 4, seen.Count,
-                "除手动专属（垂翅委屈、新消息提醒）和手势池专属（托腮思考、左右张望）外的动作均可被选中");
+            Eq(Enum.GetValues<DailyGesture>().Length - 6, seen.Count, "其余普通日常动作均可被选中");
         });
 
         Run("绑定网格后自主选中：托腮思考走图生视频图册，左右张望走原画网格小动作", () =>

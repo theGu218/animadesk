@@ -19,6 +19,87 @@ public static partial class Program
             return b;
         }
 
+        Run("关注：模拟八小时，分别统计三档机会和实际回应", () =>
+        {
+            int previous = 0;
+            foreach (var level in Enum.GetValues<AttentionFrequency>())
+            {
+                var s = new PetSettings { Parking = ParkingMode.StandInPlace, Attention = level };
+                var b = new AutonomousPetBrain(100, 60, 192, 208, new Random(20270101))
+                    { DailyGesturesEnabled = true };
+                b.RestoreParking(s, world, clips);
+                var player = new SpriteTimelinePlayer(manifest);
+                player.OneShotCompleted += _ => b.NotifyOneShotCompleted();
+                int chances = 0, responses = 0;
+                for (int t = 0; t < 8 * 3600000; t += 100)
+                {
+                    player.Advance(100);
+                    b.UpdateClock(s, morning.AddMilliseconds(t), t);
+                    bool due = b.NextAttentionAt <= t;
+                    if (due) chances++;
+                    var cue = b.ObserveAttention(s, t, null, 0);
+                    if (t == 0 || due)
+                    {
+                        var (min, max) = s.AttentionMinutes;
+                        True(b.NextAttentionAt - t >= min * 60000 && b.NextAttentionAt - t <= max * 60000, "间隔越界");
+                    }
+                    if (cue != AttentionCue.None)
+                    {
+                        True(due && cue == AttentionCue.Glance, "没有定时机会不应自行招呼");
+                        responses++;
+                    }
+                    var step = b.Step(100, world, s.Mode, false, false, clips);
+                    if (step.RequestedAnimation is { } action) player.Play(action, step.RestartAnimation);
+                }
+                Console.WriteLine($"关注 {level}：机会 {chances} 次，回应 {responses} 次");
+                True(chances > previous && responses > 0 && responses < chances, "有主动关注，也有跳过");
+                previous = chances;
+            }
+        });
+
+        Run("关注：三档计时独立，错过不补，偷偷看时被发现能接上歪头", () =>
+        {
+            foreach (var (level, minutes) in new[] { (AttentionFrequency.Occasional, 20),
+                (AttentionFrequency.Moderate, 8), (AttentionFrequency.Frequent, 3) })
+            {
+                var s = new PetSettings { Parking = ParkingMode.StandInPlace, Attention = level };
+                var b = Stand(s);
+                long interval = minutes * 60000;
+                AttentionCue Sample(long time) => b.ObserveAttention(s, time, (900, 150), 0);
+                Eq(AttentionCue.None, Sample(0), "启动");
+                Eq(AttentionCue.None, Sample(interval - 1), "未到期");
+                Eq(AttentionCue.None, b.ObserveAttention(s, interval, null, 70000), "用户静止");
+                Eq(AttentionCue.None, Sample(interval + 120), "不补发");
+                long due = interval * 2;
+                Eq(AttentionCue.Glance, Sample(due), "按档位主动关注");
+                Eq(DailyGesture.ShyGlance, b.DailyPose?.Kind, "偷偷看");
+                b.ObserveAttention(s, due + 100, (195, 150), 0);
+                for (int i = 0; i < 4; i++) b.Step(100, world, s.Mode, false, false, clips);
+                Eq(AttentionCue.Noticed, b.ObserveAttention(s, due + 400, (195, 150), 0), "被发现");
+                for (int i = 0; i < 3; i++) b.Step(100, world, s.Mode, false, false, clips);
+                Eq(DailyGesture.HeadTilt, b.DailyPose?.Kind, "顺势歪头");
+            }
+        });
+
+        Run("关注：切档、安静、隐藏重新计时，菜单期间消费机会，手动点播保留", () =>
+        {
+            var s = new PetSettings { Parking = ParkingMode.StandInPlace };
+            var b = Stand(s);
+            AttentionCue Sample(long t, bool blocked = false) => b.ObserveAttention(s, t, null, 0, blocked);
+            Sample(0);
+            s.Attention = AttentionFrequency.Frequent;
+            Eq(AttentionCue.None, Sample(480000), "切档");
+            s.Mode = CompanionMode.Quiet;
+            Sample(650000);
+            s.Mode = CompanionMode.Lively;
+            Eq(AttentionCue.None, Sample(660000), "切回");
+            b.SuspendAttention();
+            Eq(AttentionCue.None, Sample(900000), "重显");
+            Eq(AttentionCue.None, Sample(1080000, true), "打开菜单");
+            Eq(AttentionCue.None, Sample(1080120), "关闭菜单");
+            True(b.PlayDaily(DailyGesture.Greet), "可手动挥手");
+        });
+
         Run("关注：空闲满十分钟恢复操作只回应一次，久别时挥手，入睡、重显和采样失败不补发", () =>
         {
             var s = new PetSettings { Parking = ParkingMode.StandInPlace };

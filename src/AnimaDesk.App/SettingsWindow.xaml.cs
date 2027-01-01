@@ -105,6 +105,17 @@ internal partial class SettingsWindow : Window
             Flight.Content = TrayIconService.FlightLabel(s.Choice);
             Flight.IsChecked = s.ActiveFlightPreference;
             NightSleep.IsChecked = s.NightSleepEnabled;
+            (s.Attention switch
+            {
+                AttentionFrequency.Occasional => AttentionRare,
+                AttentionFrequency.Frequent => AttentionOften,
+                _ => AttentionNormal
+            }).IsChecked = true;
+            AttentionOptions.IsEnabled = lively;
+            var (min, max) = s.AttentionMinutes;
+            AttentionHint.Text = lively
+                ? $"每 {min}～{max} 分钟有一次主动关注的机会。忙碌时会跳过，摸头不受影响。"
+                : "安静陪伴时暂停主动关注，切回活泼自由后重新计时。";
             Flight.IsEnabled = lively;
             FlightHint.Text = !lively ? "安静陪伴时不会主动走动或起飞。切回活泼自由后，沿用这里的选择。" :
                 nearby ? "她会在约四分之一屏内散步，走累了就回到放下的位置。重新拖放可更换常驻点。" :
