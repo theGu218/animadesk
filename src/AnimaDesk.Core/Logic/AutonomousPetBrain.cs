@@ -223,7 +223,7 @@ public sealed class AutonomousPetBrain
         EnterEmote(PetActionState.Idle, Logic.DailyPose.DurationMs(kind));
     }
 
-    // 垂翅委屈只有手动点播/互动回应（等 P4 短期情绪有了前因再放开）；新消息提醒是手动预演动作；
+    // 垂翅委屈只用于手动点播或连续戳身后的回应；新消息提醒是手动预演动作；
     // 思考（图册）与左右张望（网格）由 Gestures 池单独抽取（安静模式更偏爱），不混进随机日常池，避免重复计入。
     private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
 
@@ -239,11 +239,19 @@ public sealed class AutonomousPetBrain
 
     private DailyGesture PickDaily(DailyGesture[] choices, double sample)
     {
-        // 先滤去上一次动作，困倦时偏爱慢眨眼和点头；开心跳、挥手在困倦时不加入候选（困了不蹦不挥）。
+        // 维持原来的动作间隔和不连选规则，只改变适合当前心情的候选权重。
         int tiredWeight = 1 + (int)Math.Round(3 * Drowsiness);
-        int Weight(DailyGesture kind) => kind == _lastDaily ? 0 :
-            kind is DailyGesture.HappyHop or DailyGesture.Greet && Drowsiness >= .5 ? 0 :
-            kind is DailyGesture.DrowsyNod or DailyGesture.SlowBlink or DailyGesture.EyeRub ? tiredWeight : 1;
+        int calmBonus = (int)Math.Round(4 * Personality.Upset);
+        int playfulBonus = (int)Math.Round(2 * Playfulness);
+        int Weight(DailyGesture kind) => kind == _lastDaily ? 0 : kind switch
+        {
+            DailyGesture.HappyHop or DailyGesture.Greet when Drowsiness >= .5 || Personality.Upset > 0 => 0,
+            DailyGesture.SlowBlink => tiredWeight + calmBonus,
+            DailyGesture.CuffTidy => 1 + calmBonus,
+            DailyGesture.DrowsyNod or DailyGesture.EyeRub => tiredWeight,
+            DailyGesture.TailSway or DailyGesture.WingFlick => 1 + playfulBonus,
+            _ => 1
+        };
         int total = 0;
         foreach (var choice in choices) total += Weight(choice);
         int roll = (int)(sample * total);
@@ -255,6 +263,7 @@ public sealed class AutonomousPetBrain
     internal CompanionPersonality Personality { get; } = new();
     private readonly DailyRhythm _rhythm = new();
     private double Drowsiness => _rhythm.Started ? _rhythm.Drowsiness : Personality.IsNight ? 1 : 0;
+    private double Playfulness => Personality.Joy * Math.Max(0, 1 - 2 * Drowsiness);
 
     internal void UpdateClock(PetSettings settings, DateTime local, long now)
     {
@@ -909,14 +918,18 @@ public sealed class AutonomousPetBrain
         bool quiet = _lastMode == CompanionMode.Quiet;
         bool standing = _parkingMode == ParkingMode.StandInPlace;
         bool Has(PetActionState action) => _availableAnimations?.Contains(action) == true;
-        int TravelWeight(int normal) => (int)Math.Round(normal * (1 - .8 * Drowsiness));
+        int TravelWeight(int normal, bool walking = false)
+        {
+            double interest = 1 - .6 * Personality.Upset + (walking ? .35 * Playfulness : 0);
+            return Math.Max(1, (int)Math.Round(normal * (1 - .8 * Drowsiness) * interest));
+        }
 
         // 旧版调用没有清单，沿用基础走动、拖拽飞行和表情，不推断已安装额外图集。
         bool legacy = _availableAnimations is null;
         if (!quiet)
         {
             if (!NeedsSeat && (!standing || Nearby != null) && (legacy || (Has(PetActionState.RunLeft) && Has(PetActionState.RunRight))))
-                choices.Add((PetActionState.RunRight, TravelWeight(40)));
+                choices.Add((PetActionState.RunRight, TravelWeight(40, walking: true)));
             if (_allowRandomFlight && (legacy || Has(PetActionState.Fly) || Has(PetActionState.DragHover)))
                 choices.Add((PetActionState.Fly, TravelWeight(standing ? 10 : 25)));
             if (!NeedsSeat && Has(PetActionState.SitDangle) && _perchedId is long id &&
@@ -939,7 +952,7 @@ public sealed class AutonomousPetBrain
         }
         if (read || code)
             choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
-                (quiet ? 36 : 20) + (int)Math.Round(12 * Personality.Joy)));
+                quiet ? 36 : 20));
         if (NeedsSeat) return choices;
         if (CanPlayDaily && Has(PetActionState.Idle))
             choices.Add((PetActionState.Idle, _studyRhythm.Unwinding ? 72 : quiet ? 36 : 32));
@@ -1444,7 +1457,7 @@ public sealed class AutonomousPetBrain
         _stopRemaining = null;
         _turnMs = _availableAnimations == null ? WalkAccelMs : 300;
         // 只在起步时确定步速。白天摸头后步子轻快，犯困时仍按原本的节奏走。
-        double lively = Personality.Joy * Math.Max(0, 1 - 2 * Drowsiness);
+        double lively = Playfulness;
         _cruiseSpeed = _availableAnimations == null ? WalkSpeed :
             Personality.IsNight ? 104 : Lerp(132, WalkSpeed, lively);
         double distance = Math.Abs(_walkTargetX - CenterX);

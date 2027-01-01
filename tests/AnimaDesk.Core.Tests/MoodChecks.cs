@@ -88,5 +88,55 @@ public static partial class Program
             sim.Advance(12000);
             Eq(PetBehaviorPhase.Idle, sim.Brain.Phase, "阅读完毕没有补播");
         });
+
+        Run("情绪：同一批附近活动场景，开心偏向轻快动作，委屈偏向安静动作，平复后恢复", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var clips = manifest.Animations.Keys.ToHashSet();
+            var settings = new PetSettings { Choice = ParkingChoice.Nearby, Mode = CompanionMode.Lively,
+                Frequency = ActivityFrequency.Custom, CustomIdleMinSeconds = 2, CustomIdleMaxSeconds = 2 };
+            (int Trips, int Playful, int Gentle, int Greetings) Observe(CompanionMood mood, int hour = 10, int age = 0)
+            {
+                int trips = 0, playful = 0, gentle = 0, greetings = 0;
+                for (int seed = 0; seed < 800; seed++)
+                {
+                    var b = new AutonomousPetBrain(1610, 50, 192, 208, new Random(seed)) { DailyGesturesEnabled = true };
+                    b.RestoreParking(settings, world, clips);
+                    var start = new DateTime(2027, 1, 1, hour, 0, 0);
+                    b.UpdateClock(settings, start, 0);
+                    if (mood == CompanionMood.Content) b.Personality.Pat(0);
+                    if (mood == CompanionMood.Upset)
+                    {
+                        // 让捉弄时的随机回应不影响后续自主选择的随机序列。
+                        var input = new Random(seed);
+                        for (int i = 0; i < 4; i++) b.Personality.Poke(i, input);
+                    }
+                    for (int ms = 100; ms <= 6000; ms += 100)
+                    {
+                        b.UpdateClock(settings, start.AddMilliseconds(age + ms), age + ms);
+                        var step = b.Step(100, world, settings.Mode, false, true, clips);
+                        if (step.Phase == PetBehaviorPhase.Idle) continue;
+                        True(ms >= 2000, "不缩短设置中的等待");
+                        if (step.Phase is PetBehaviorPhase.Walk or PetBehaviorPhase.Fly) trips++;
+                        var pose = b.DailyPose?.Kind;
+                        if (pose is DailyGesture.TailSway or DailyGesture.WingFlick) playful++;
+                        if (pose is DailyGesture.SlowBlink or DailyGesture.CuffTidy) gentle++;
+                        if (pose is DailyGesture.Greet or DailyGesture.HappyHop) greetings++;
+                        True(pose != DailyGesture.Droop, "不会无缘无故垂翅");
+                        break;
+                    }
+                }
+                return (trips, playful, gentle, greetings);
+            }
+            var calm = Observe(CompanionMood.Calm);
+            var joy = Observe(CompanionMood.Content);
+            var upset = Observe(CompanionMood.Upset);
+            var sleepy = Observe(CompanionMood.Content, hour: 1);
+            Console.WriteLine($"情绪 800次选择 (出门,摆尾抖翼,慢眨理袖,挥手开心跳) 平静{calm} 愉悦{joy} 委屈{upset} 深夜摸头{sleepy}");
+            True(joy.Trips > calm.Trips && joy.Playful > calm.Playful, "开心后更愿意外出、摆尾和抖翼");
+            True(upset.Trips < calm.Trips && upset.Gentle > calm.Gentle, "委屈时少外出，更常慢眨眼、理袖口");
+            True(calm.Greetings > 0 && upset.Greetings == 0 && sleepy.Greetings == 0, "委屈或困倦时不跳不挥");
+            Eq(calm, Observe(CompanionMood.Upset, age: 91_000), "平复后恢复原本偏好");
+        });
     }
 }
