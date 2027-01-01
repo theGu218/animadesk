@@ -407,26 +407,27 @@ public static partial class Program
             True(!seen.Contains(DailyGesture.Droop), "垂翅委屈仅手动点播或回应");
             True(!seen.Contains(DailyGesture.Notice), "新消息提醒预演仅手动点播");
             True(!seen.Contains(DailyGesture.Think) && !seen.Contains(DailyGesture.Review),
-                "托腮发呆与左右张望走手势池（本场景未加载手势图集）");
+                "托腮动作与左右张望走手势池（本场景未加载手势图集）");
             Eq(Enum.GetValues<DailyGesture>().Length - 6, seen.Count, "其余普通日常动作均可被选中");
         });
 
-        Run("绑定网格后自主选中：托腮发呆走图生视频图册，左右张望走原画网格小动作", () =>
+        Run("绑定网格后自主选中：托腮发呆和认真思考独立播放，左右张望走原画网格小动作", () =>
         {
             var b = NewBrain(new Random(711));
             LandOn(b, floor, world, true, 800);
             b.DailyGesturesEnabled = true;
             b.SetFrequency(ActivityFrequency.VeryEnergetic);
-            var gestureSet = AnimSet(PetActionState.Idle, PetActionState.Think, PetActionState.Review);
-            bool thinkSheet = false, reviewGrid = false;
-            for (int i = 0; i < 60000 && !(thinkSheet && reviewGrid); i++)
+            var gestureSet = AnimSet(PetActionState.Idle, PetActionState.Think, PetActionState.Daydream, PetActionState.Review);
+            bool thinkSheet = false, daydreamSheet = false, reviewGrid = false;
+            for (int i = 0; i < 60000 && !(thinkSheet && daydreamSheet && reviewGrid); i++)
             {
                 var step = b.Step(50, world, CompanionMode.Quiet, true, false, gestureSet);
                 if (step.RequestedAnimation == PetActionState.Think) thinkSheet = true;
+                if (step.RequestedAnimation == PetActionState.Daydream) daydreamSheet = true;
                 True(step.RequestedAnimation != PetActionState.Review, "左右张望不应再请求旧 Review 图册");
                 if (b.DailyPose is { Kind: DailyGesture.Review }) reviewGrid = true;
             }
-            True(thinkSheet, "托腮发呆应以 Think 图册（原画首帧图生视频版）播放");
+            True(thinkSheet && daydreamSheet, "两种姿势都能独立自主选中");
             True(reviewGrid, "左右张望应以原画网格小动作播放");
         });
 
@@ -2001,7 +2002,7 @@ public static partial class Program
             Eq(192, manifest.DisplayWidth, "DisplayWidth（逻辑基准宽）");
             Eq(208, manifest.DisplayHeight, "DisplayHeight（逻辑基准高）");
             Eq(new GridCoord(0, 6), manifest.NeutralFrame.ToCoord(), "NeutralFrame");
-            Eq(22, manifest.Animations.Count, "动画数量");
+            Eq(23, manifest.Animations.Count, "动画数量");
             var fly = manifest.Animations[PetActionState.Fly];
             Eq("animations/flight-v5.png", fly.Sheet, "使用原画站姿对齐的小翼飞行图集");
             Eq(73, fly.Frames.Count, "只循环空中段");
@@ -2014,6 +2015,25 @@ public static partial class Program
             Eq(13, manifest.LookDirections.Count, "注视方向数量");
             True(manifest.Animations[PetActionState.Idle].Loop, "Idle 应为循环动画");
             Eq(3, manifest.Animations[PetActionState.Idle].Frames.Count, "Idle 帧数（纯睁眼呼吸微动）");
+        });
+
+        Run("托腮发呆和认真思考各播自己的 104 格，3.12 秒后各自结束一次", () =>
+        {
+            var player = new SpriteTimelinePlayer(manifest);
+            var done = new List<PetActionState>();
+            player.OneShotCompleted += done.Add;
+            foreach (var (state, sheet) in new[] { (PetActionState.Daydream, "animations/daydream-v1.png"),
+                (PetActionState.Think, "animations/think-v3.png") })
+            {
+                done.Clear();
+                player.Play(state);
+                for (int i = 0; i < 104; i++)
+                {
+                    Eq(new SpriteFrameRef(sheet, i / 8, i % 8), player.CurrentFrameRef, $"第 {i} 格");
+                    player.Advance(30);
+                }
+                Eq(state, done.Single(), "完成回调对应点播的动作");
+            }
         });
 
         Run("小翼起飞单独播一次，不能误发落地或互动完成事件", () =>
@@ -4972,6 +4992,38 @@ public static partial class Program
                 Eq(PetBehaviorPhase.Fall, next.Phase, "窗口消失，停止学习");
                 True(next.PerchedSurfaceId is null, "不再绑定旧窗口");
             }
+        });
+
+        Run("托腮两版共用权重，清醒偏思考、午后偏发呆，缺图时只选可用版本", () =>
+        {
+            var world = MakeSingleWorld(out _, out _);
+            var settings = new PetSettings { Parking = ParkingMode.StandInPlace, Frequency = ActivityFrequency.Custom,
+                CustomIdleMinSeconds = 2, CustomIdleMaxSeconds = 2 };
+            var both = AnimSet(PetActionState.Think, PetActionState.Daydream);
+            var three = AnimSet(PetActionState.Think, PetActionState.Daydream, PetActionState.Review);
+            PetActionState? Choose(int hour, double roll, IReadOnlySet<PetActionState> clips, bool twice = false)
+            {
+                var b = NewBrain(new ScriptedRandom(Enumerable.Repeat(roll, 20).ToArray()));
+                b.RestoreParking(settings, world, clips);
+                b.UpdateClock(settings, new DateTime(2027, 1, 1, hour, 0, 0), 0);
+                PetActionState? Next()
+                {
+                    BehaviorStepResult step = default;
+                    for (int i = 0; i < 20; i++)
+                        step = b.Step(100, world, CompanionMode.Quiet, false, false, clips);
+                    return step.RequestedAnimation;
+                }
+                var first = Next();
+                if (!twice) return first;
+                b.NotifyOneShotCompleted();
+                return Next();
+            }
+            Eq(PetActionState.Think, Choose(10, .5, both), "上午");
+            Eq(PetActionState.Daydream, Choose(14, .5, both), "午后");
+            Eq(PetActionState.Daydream, Choose(10, .5, AnimSet(PetActionState.Daydream)), "只有发呆");
+            Eq(PetActionState.Think, Choose(14, .5, AnimSet(PetActionState.Think)), "只有思考");
+            Eq(PetActionState.Review, Choose(10, .51, three), "合计权重与张望相同");
+            Eq(PetActionState.Review, Choose(10, 0, three, twice: true), "不连播两种托腮");
         });
 
         Run("原地等待到点一定选到可用动作，连续不重复，只有一种也不空等", () =>

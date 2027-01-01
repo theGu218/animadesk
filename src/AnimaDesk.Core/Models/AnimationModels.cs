@@ -35,7 +35,9 @@ public enum PetActionState
     Yawn,
     /// <summary>趴下蜷尾，与起身共用同一组过渡姿势。</summary>
     CurlUp,
-    Wake
+    Wake,
+    /// <summary>歪头托腮放空，与夹下巴认真思考的 Think 独立。</summary>
+    Daydream
 }
 
 /// <summary>

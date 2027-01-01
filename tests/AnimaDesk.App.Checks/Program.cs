@@ -748,13 +748,25 @@ internal static partial class Program
             var originalMode = cfg.Parking;
             cfg.Parking = ParkingMode.StandInPlace;
             CheckDaily(pet, model, brain, dailyMenu);
-            var daydream = actionItems.SingleOrDefault(i => i.Header.ToString() == "托腮发呆");
-            Check(daydream != null, "互动小动作菜单缺少托腮发呆");
-            daydream!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Invoke("OnTick", pet, EventArgs.Empty);
-            Check(Field<SpriteTimelinePlayer>(pet, "_player").CurrentState == PetActionState.Think,
-                "托腮发呆应点播原有图集");
-            Console.WriteLine("托腮发呆菜单名称与点播通过");
+            uint[] PlayChinPose(string label, PetActionState expected)
+            {
+                var item = actionItems.SingleOrDefault(i => i.Header.ToString() == label);
+                Check(item != null, $"互动小动作菜单缺少{label}");
+                item!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Invoke("OnTick", pet, EventArgs.Empty);
+                var timeline = Field<SpriteTimelinePlayer>(pet, "_player");
+                Check(timeline.CurrentState == expected, $"{label}点播动作错误");
+                var anim = model.Animations[expected];
+                var mid = slicer.GetFrame(anim.Frames[52].ToFrameRef(anim.Sheet));
+                Check(slicer.AvailableAnimations.Contains(expected), $"{label}解码失败");
+                var buffer = new uint[model.CellWidth * model.CellHeight];
+                new FormatConvertedBitmap(mid, PixelFormats.Pbgra32, null, 0).CopyPixels(buffer, model.CellWidth * 4, 0);
+                return buffer;
+            }
+            var daydream = PlayChinPose("托腮发呆", PetActionState.Daydream);
+            var think = PlayChinPose("认真思考", PetActionState.Think);
+            Check(!daydream.SequenceEqual(think), "两个菜单项不能播放相同姿势");
+            Console.WriteLine("托腮发呆与认真思考独立点播，图集画面不同");
             Invoke("PlayInteraction", PetActionState.SitDangle);
             Invoke("OnTick", pet, EventArgs.Empty);
             var extraEyes = Field<SpriteTimelinePlayer>(pet, "_flightEyes");

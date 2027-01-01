@@ -833,8 +833,8 @@ public partial class MainWindow : Window
             actionRoot.Items.Add(MakeDailyItem("开心跳一下", DailyGesture.HappyHop));
             actionRoot.Items.Add(MakeDailyItem("歪头看你", DailyGesture.HeadTilt));
         }
-        // 托腮发呆沿用 Think 图集（104 帧 × 30ms），左右张望仍走原画网格小动作。
-        actionRoot.Items.Add(MakeActionItem("托腮发呆", PetActionState.Think));
+        AddOptionalAction("托腮发呆", PetActionState.Daydream);
+        AddOptionalAction("认真思考", PetActionState.Think);
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("左右张望", DailyGesture.Review));
         else actionRoot.Items.Add(MakeActionItem("转身张望", PetActionState.Review));
         if (HasDragonRig) actionRoot.Items.Add(MakeDailyItem("垂翅委屈", DailyGesture.Droop));

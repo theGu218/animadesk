@@ -35,10 +35,6 @@ public sealed partial class AutonomousPetBrain
     private const double WalkAccelMs = 160.0;      // 起步柔和加速时长（50% 速升到 100% 速）
     private const double WalkDecelMs = 160.0;      // 从巡航匀减速到停稳所需时长
     private const double WalkStartSpeedRatio = 0.50; // 起步初始速度比例
-    // 托腮发呆沿用原画首帧图生视频的 think-v3 图集；转身张望在绑定原画网格时转为 DailyGesture.Review（左右张望，60fps 网格）。
-    // 未绑定网格或旧清单时仍回退到 Think/Review 图集。
-    private static readonly PetActionState[] Gestures =
-        { PetActionState.Think, PetActionState.Review };
 
     private readonly Random _random;
 
@@ -230,7 +226,7 @@ public sealed partial class AutonomousPetBrain
     }
 
     // 垂翅委屈只用于手动点播或连续戳身后的回应；新消息提醒是手动预演动作；
-    // 托腮发呆（图册）与左右张望（网格）由 Gestures 池单独抽取（安静模式更偏爱），不混进随机日常池，避免重复计入。
+    // 两个托腮动作和左右张望在 IdleChoices 中单独抽取，不重复计入日常网格动作。
     private static readonly DailyGesture[] DailyChoices = BuildDailyChoices();
 
     private static DailyGesture[] BuildDailyChoices()
@@ -976,12 +972,21 @@ public sealed partial class AutonomousPetBrain
             choices.Add((PetActionState.Idle, _studyRhythm.Unwinding ? 72 : quiet ? 36 : 32));
         if (CanYawn)
             choices.Add((PetActionState.Yawn, 12 + (int)Math.Round(16 * Drowsiness)));
-        foreach (var gesture in Gestures)
+        // 两套托腮图集共用原来的权重，缺其中一套时全部留给可用的那套。
+        int gestureWeight = quiet ? 18 : 8;
+        bool think = legacy || Has(PetActionState.Think);
+        bool daydream = Has(PetActionState.Daydream);
+        if (think && daydream)
         {
-            if (quiet && gesture is not (PetActionState.Think or PetActionState.Review)) continue;
-            if (standing && gesture == PetActionState.Jump) continue;
-            if (legacy || Has(gesture)) choices.Add((gesture, quiet ? 18 : 8));
+            bool resting = _studyRhythm.Unwinding || Drowsiness >= .35;
+            int smaller = gestureWeight / 4;
+            int thinkWeight = resting ? smaller : gestureWeight - smaller;
+            choices.Add((PetActionState.Think, thinkWeight));
+            choices.Add((PetActionState.Daydream, gestureWeight - thinkWeight));
         }
+        else if (think || daydream)
+            choices.Add((think ? PetActionState.Think : PetActionState.Daydream, gestureWeight));
+        if (legacy || Has(PetActionState.Review)) choices.Add((PetActionState.Review, gestureWeight));
         return choices;
     }
 
@@ -992,9 +997,13 @@ public sealed partial class AutonomousPetBrain
     {
         // 长动作后优先短动作或散步。只有同类可选时仍可继续，手动点播不经过此处。
         bool preferShort = IsLongAction(_lastChoice) && choices.Exists(c => !IsLongAction(c.Action));
+        // 有其他选择时，不把两个相似的托腮姿势紧挨着播。
+        static bool ChinPose(PetActionState? state) => state is PetActionState.Think or PetActionState.Daydream;
+        bool skipChin = ChinPose(_lastChoice) && choices.Exists(c => !ChinPose(c.Action));
         int Weight((PetActionState Action, int Weight) c)
         {
             if (choices.Count > 1 && c.Action == _lastChoice) return 0;
+            if (skipChin && ChinPose(c.Action)) return 0;
             if (preferShort && IsLongAction(c.Action)) return 0;
             return c.Weight;
         }
