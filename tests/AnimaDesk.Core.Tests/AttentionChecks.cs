@@ -19,6 +19,31 @@ public static partial class Program
             return b;
         }
 
+        Run("关注：空闲满十分钟恢复操作只回应一次，久别时挥手，入睡、重显和采样失败不补发", () =>
+        {
+            var s = new PetSettings { Parking = ParkingMode.StandInPlace };
+            foreach (var reason in new[] { "短暂", "门槛", "久别", "睡觉", "隐藏", "失败", "忙碌", "就寝" })
+            {
+                var b = Stand(s);
+                long idle = reason switch { "短暂" => 599999, "门槛" => 600000, _ => 1800000 };
+                Eq(AttentionCue.None, b.ObserveAttention(s, 0, null, 0), "初次显示");
+                Eq(AttentionCue.None, b.ObserveAttention(s, idle, null, idle), "静止期间");
+                if (reason == "睡觉") b.EnterSleep();
+                if (reason == "隐藏") b.SuspendAttention();
+                if (reason == "失败") b.ObserveAttention(s, idle + 20, null, null);
+                if (reason == "忙碌") b.NotifyOneShotStarted(PetActionState.ReadBook);
+                if (reason == "就寝") b.UpdateClock(s, morning.AddHours(-7), idle);
+                var result = b.ObserveAttention(s, idle + 120, null, 10);
+                bool welcome = reason is "门槛" or "久别";
+                Eq(welcome ? AttentionCue.Welcome : AttentionCue.None, result, reason);
+                if (reason == "门槛") Eq(DailyGesture.HeadTilt, b.DailyPose?.Kind, "短暂回应");
+                if (reason == "久别") Eq(DailyGesture.Greet, b.DailyPose?.Kind, "久别挥手");
+                if (reason == "睡觉") Eq(PetBehaviorPhase.Sleep, b.Phase, "不惊醒");
+                if (reason == "忙碌") Eq(PetBehaviorPhase.Activity, b.Phase, "不中断");
+                Eq(AttentionCue.None, b.ObserveAttention(s, idle + 250, null, 30), "不要重复回应");
+            }
+        });
+
         Run("关注：安静、穿透、关闭跟随、手动接管及忙碌时不插入歪头，不事后补播", () =>
         {
             foreach (var reason in new[] { "安静", "穿透", "跟随", "读书", "拖动", "睡觉", "隐藏", "摸头", "悬停" })

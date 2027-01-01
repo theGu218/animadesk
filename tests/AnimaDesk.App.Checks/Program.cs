@@ -732,6 +732,8 @@ internal static partial class Program
             pet.Show();
             Flush();
             var brain = Field<AutonomousPetBrain>(pet, "_brain");
+            Check(AnimaDesk.App.Native.Win32WindowHelper.InputIdleMs() is >= 0, "会话空闲时长可读取");
+            Console.WriteLine("关注：本机会话空闲时长读取通过");
             var dailyMenu = Field<ContextMenu>(pet, "_contextMenu").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "互动小动作").Items.OfType<MenuItem>()
                 .Single(i => i.Header.ToString() == "日常小动作");

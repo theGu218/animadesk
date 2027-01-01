@@ -2,7 +2,7 @@ using AnimaDesk.Core.Models;
 
 namespace AnimaDesk.Core.Logic;
 
-internal enum AttentionCue { None, Approach }
+internal enum AttentionCue { None, Approach, Welcome }
 
 public sealed partial class AutonomousPetBrain
 {
@@ -24,7 +24,14 @@ public sealed partial class AutonomousPetBrain
         _nearSince = null;
     }
 
-    internal void SuspendAttention() => ResetProximity();
+    private long? _previousIdle;
+    private long _previousSample;
+
+    internal void SuspendAttention()
+    {
+        ResetProximity();
+        _previousIdle = null;
+    }
 
     // 距离按当前角色尺寸计算。进出用两个半径，停在边界不反复计时。
     private bool Approached(long now, (double X, double Y)? cursor)
@@ -56,7 +63,8 @@ public sealed partial class AutonomousPetBrain
     }
 
     // 只从站稳的空闲状态发起，跳过忙碌期间的机会。自动回应不刷新 P3 入睡保护。
-    internal AttentionCue ObserveAttention(PetSettings settings, long now, (double X, double Y)? cursor)
+    internal AttentionCue ObserveAttention(PetSettings settings, long now, (double X, double Y)? cursor,
+        long? idleMs = null)
     {
         if (settings.Mode != CompanionMode.Lively || _phase == PetBehaviorPhase.Sleep)
         {
@@ -67,11 +75,22 @@ public sealed partial class AutonomousPetBrain
             _seatProgress <= 0 && _followUp == null && !_rhythm.Bedtime;
         if (!ready || !settings.GazeFollowEnabled || settings.ClickThroughEnabled) cursor = null;
         bool near = Approached(now, cursor);
+        // 只认连续采样中从长时间空闲到刚恢复输入的变化，错过时不补发。
+        long away = _previousIdle ?? 0;
+        bool returned = away >= 600_000 && idleMs is >= 0 and < 2000 &&
+            unchecked(now - _previousSample) is >= 0 and <= 2000;
+        _previousIdle = idleMs;
+        _previousSample = now;
         if (!ready || (_lastResponse is long last && unchecked(now - last) < 60_000))
             return AttentionCue.None;
-        if (!near || _random.NextDouble() >= .65) return AttentionCue.None;
+        if (!near && !returned) return AttentionCue.None;
+        bool longBreak = !near && away >= 1_800_000;
+        if (_random.NextDouble() >= (longBreak ? .85 : .65)) return AttentionCue.None;
         _lastResponse = now;
-        StartDaily(Personality.Upset > 0 || Drowsiness >= .5 ? DailyGesture.SlowBlink : DailyGesture.HeadTilt);
-        return AttentionCue.Approach;
+        bool gentle = Personality.Upset > 0 || Drowsiness >= .5;
+        StartDaily(gentle ? DailyGesture.SlowBlink : longBreak
+            ? (_random.NextDouble() < .75 ? DailyGesture.Greet : DailyGesture.HappyHop)
+            : DailyGesture.HeadTilt);
+        return near ? AttentionCue.Approach : AttentionCue.Welcome;
     }
 }

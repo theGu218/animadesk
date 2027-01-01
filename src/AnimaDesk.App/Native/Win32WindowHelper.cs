@@ -48,6 +48,28 @@ internal static class Win32WindowHelper
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetTickCount();
+
+    // 仅返回当前会话的空闲时长，不获取输入内容。无符号差值允许系统计时跨过 32 位上界。
+    internal static long? InputIdleMs()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref info)) return null;
+        uint elapsed = unchecked(GetTickCount() - info.Time);
+        return elapsed <= int.MaxValue ? elapsed : null;
+    }
+
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hwnd);
 

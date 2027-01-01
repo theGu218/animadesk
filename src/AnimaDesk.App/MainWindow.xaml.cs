@@ -428,7 +428,8 @@ public partial class MainWindow : Window
     private void ObserveAttention()
     {
         if (_brain is null) return;
-        if (_isPointerDown || _contextMenu.IsOpen)
+        if (_isPointerDown || _contextMenu.IsOpen || _settings.Mode == CompanionMode.Quiet ||
+            _brain.Phase == PetBehaviorPhase.Sleep)
         {
             _brain.SuspendAttention();
             return;
@@ -437,7 +438,8 @@ public partial class MainWindow : Window
         if (_settings.GazeFollowEnabled && !_settings.ClickThroughEnabled &&
             Win32WindowHelper.TryGetCursorPhysicalPosition(out int x, out int y))
             cursor = (x, y);
-        _brain.ObserveAttention(_settings, Environment.TickCount64, cursor);
+        var cue = _brain.ObserveAttention(_settings, Environment.TickCount64, cursor, Win32WindowHelper.InputIdleMs());
+        if (cue == AttentionCue.Welcome) Speak(CompanionMoment.Welcome);
     }
 
     private void Speak(CompanionMoment moment)

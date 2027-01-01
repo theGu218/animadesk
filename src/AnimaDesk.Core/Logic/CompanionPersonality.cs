@@ -3,7 +3,7 @@ using AnimaDesk.Core.Models;
 namespace AnimaDesk.Core.Logic;
 
 internal enum CompanionMood { Calm, Content, Sleepy, Upset }
-internal enum CompanionMoment { Pat, Reading, Coding, Yawn }
+internal enum CompanionMoment { Pat, Reading, Coding, Yawn, Welcome }
 
 /// <summary>短期情绪和说话间隔只存在于本次运行。调用方提供本地小时与单调时钟。</summary>
 internal sealed class CompanionPersonality
@@ -15,7 +15,7 @@ internal sealed class CompanionPersonality
     private long? _comfortedAt;
     private long? _lastLine;
     private long? _lastUnprompted;
-    private readonly int[] _indices = new int[4];
+    private readonly int[] _indices = new int[Enum.GetValues<CompanionMoment>().Length];
     internal bool IsNight { get; private set; }
     internal double Joy { get; private set; }
     internal double Upset { get; private set; }
@@ -86,6 +86,7 @@ internal sealed class CompanionPersonality
             CompanionMoment.Pat => ["嗯……再一会儿。", "你的手好暖。", "我在呢。"],
             CompanionMoment.Reading => ["这页，慢慢看吧。", "我陪你看一会儿。"],
             CompanionMoment.Coding => ["这一行，我陪你想。", "不急，慢慢来。"],
+            CompanionMoment.Welcome => ["嗨，我在这儿。", "嗯，我陪着你。"],
             _ => ["让我眯一小会儿……", "唔，有点困了。"]
         };
         int index = (int)moment;
