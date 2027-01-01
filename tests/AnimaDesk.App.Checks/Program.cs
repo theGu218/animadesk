@@ -785,7 +785,7 @@ internal static partial class Program
                 brain.Step(100, emptyWorld, CompanionMode.Quiet, false, false, available);
             ClickPet(allow: false);
             for (int i = 0; i < 3; i++)
-                Check(ClickPet() != "Droop", "取消点击不能算作戳身");
+                Check(ClickPet() is "HeadTilt" or "WingFlick", "前三次歪头或抖翼，取消点击不能算作戳身");
             Check(ClickPet() == "Droop", "第 4 次戳身应垂翅");
             Check(ClickPet(head: true) == "SlowBlink", "摸头安抚后温和回应");
             brain.SetParkingMode(originalMode, emptyWorld, true);

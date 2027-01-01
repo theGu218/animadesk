@@ -9,10 +9,11 @@ public static partial class Program
     {
         Run("情绪：深夜摸头仍走得慢，白天的轻快步态逐渐恢复，再摸头只刷新 90 秒", () =>
         {
-            double PeakSpeed(int hour, int elapsed, bool refresh = false)
+            double PeakSpeed(int hour, int elapsed, bool refresh = false, bool recorded = false)
             {
                 var world = MakeSingleWorld(out var floor, out _);
                 var brain = NewBrain(new ScriptedRandom());
+                brain.RecordedWalkEnabled = recorded;
                 LandOn(brain, floor, world, true, 900);
                 var settings = new PetSettings();
                 var start = new DateTime(2027, 1, 1, hour, 0, 0);
@@ -36,6 +37,11 @@ public static partial class Program
             True(fresh > halfway && halfway > calm, "白天逐步恢复平静");
             Near(halfway, PeakSpeed(10, 90_000, true), .01, "第二次摸头刷新");
             Near(calm, PeakSpeed(10, 135_000, true), .01, "持续时间不叠加");
+            double night = PeakSpeed(1, 0, recorded: true);
+            Near(night, PeakSpeed(1, 90_000, recorded: true), .01, "日用步态夜间摸头不提速");
+            True(night > 0 && night < PeakSpeed(10, 90_000, recorded: true)
+                && PeakSpeed(10, 90_000, recorded: true) < PeakSpeed(10, 0, recorded: true),
+                "日用图集的步速也能区分困倦、平静和开心");
         });
 
         Run("情绪：戳身只算最近十秒，垂翅一次，自己恢复，反复捉弄不续时", () =>
