@@ -12,21 +12,25 @@ internal sealed class CompanionPersonality
     private long? _lastLine;
     private long? _lastUnprompted;
     private readonly int[] _indices = new int[4];
-    internal CompanionMood Mood { get; private set; }
+    internal bool IsNight { get; private set; }
+    internal double Joy { get; private set; }
+    // 只用于概括当前表现。作息和动作选择分别读取时间与心情。
+    internal CompanionMood Mood => Joy > 0 ? CompanionMood.Content :
+        IsNight ? CompanionMood.Sleepy : CompanionMood.Calm;
     internal int StudyBalance { get; private set; }
     internal event Action? Patted;
 
     internal void Update(PetSettings settings, int hour, long now)
     {
         StudyBalance = settings.RememberStudy ? settings.StudyBalance : 0;
-        Mood = Within(now, _lastPat, 90_000) ? CompanionMood.Content :
-            hour is >= 23 or < 6 ? CompanionMood.Sleepy : CompanionMood.Calm;
+        IsNight = hour is >= 23 or < 6;
+        Joy = _lastPat is long pat ? Math.Clamp(1 - unchecked(now - pat) / 90_000.0, 0, 1) : 0;
     }
 
     internal void Pat(long now)
     {
         _lastPat = now;
-        Mood = CompanionMood.Content;
+        Joy = 1;
         Patted?.Invoke();
     }
 

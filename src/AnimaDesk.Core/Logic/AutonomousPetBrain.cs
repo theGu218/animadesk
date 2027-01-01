@@ -245,8 +245,7 @@ public sealed class AutonomousPetBrain
 
     internal CompanionPersonality Personality { get; } = new();
     private readonly DailyRhythm _rhythm = new();
-    private double Drowsiness => Personality.Mood == CompanionMood.Content ? 0 :
-        _rhythm.Started ? _rhythm.Drowsiness : Personality.Mood == CompanionMood.Sleepy ? 1 : 0;
+    private double Drowsiness => _rhythm.Started ? _rhythm.Drowsiness : Personality.IsNight ? 1 : 0;
 
     internal void UpdateClock(PetSettings settings, DateTime local, long now)
     {
@@ -776,7 +775,7 @@ public sealed class AutonomousPetBrain
         return kind switch
         {
             Routine.AfterStudy => true,
-            Routine.SleepyYawn => Personality.Mood == CompanionMood.Sleepy && CanYawn,
+            Routine.SleepyYawn => Personality.IsNight && CanYawn,
             Routine.AfterWalk => Nearby != null || _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
                 FindById(surfaces, id) is { } s && (s.Kind == SurfaceKind.TaskbarFloor || s.Width >= _width),
             _ => false
@@ -931,7 +930,7 @@ public sealed class AutonomousPetBrain
         }
         if (read || code)
             choices.Add((read && (!code || bookFirst) ? PetActionState.ReadBook : PetActionState.Coding,
-                (quiet ? 36 : 20) + (Personality.Mood == CompanionMood.Content ? 12 : 0)));
+                (quiet ? 36 : 20) + (int)Math.Round(12 * Personality.Joy)));
         if (NeedsSeat) return choices;
         if (CanPlayDaily && Has(PetActionState.Idle))
             choices.Add((PetActionState.Idle, _studyRhythm.Unwinding ? 72 : quiet ? 36 : 32));
@@ -1435,12 +1434,10 @@ public sealed class AutonomousPetBrain
         _resumeAtMs = 0;
         _stopRemaining = null;
         _turnMs = _availableAnimations == null ? WalkAccelMs : 300;
-        _cruiseSpeed = _availableAnimations == null ? WalkSpeed : Personality.Mood switch
-        {
-            CompanionMood.Calm => 132,
-            CompanionMood.Sleepy => 104,
-            _ => WalkSpeed
-        };
+        // 只在起步时确定步速。白天摸头后步子轻快，犯困时仍按原本的节奏走。
+        double lively = Personality.Joy * Math.Max(0, 1 - 2 * Drowsiness);
+        _cruiseSpeed = _availableAnimations == null ? WalkSpeed :
+            Personality.IsNight ? 104 : Lerp(132, WalkSpeed, lively);
         double distance = Math.Abs(_walkTargetX - CenterX);
         if (RecordedWalkEnabled && _height > 0 && distance > 0)
         {
@@ -1448,15 +1445,10 @@ public sealed class AutonomousPetBrain
             double steps = Math.Max(1, Math.Round(distance / (64 * _height / 416)));
             _stepLength = distance / steps;
             _resumeAtMs = WalkTurnMs;
-            double stepMs = Personality.Mood switch
-            {
-                CompanionMood.Sleepy => 610,
-                CompanionMood.Calm => 495,
-                _ => 390
-            };
+            double stepMs = Personality.IsNight ? 610 : Lerp(495, 390, lively);
             _cruiseSpeed = _stepLength * 1000 / stepMs;
         }
-        if (_availableAnimations != null && Personality.Mood == CompanionMood.Sleepy)
+        if (_availableAnimations != null && Personality.IsNight)
         {
             // 从终点的支撑脚反推整数个半步态周期。过短的路段不安排休息。
             double halfStride = _stepLength > 0 ? _stepLength : 460 / SpriteTimelinePlayer.StrideTime(1, _height);
