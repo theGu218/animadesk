@@ -30,6 +30,7 @@ public sealed partial class AutonomousPetBrain
 
     private long? _previousIdle;
     private long _previousSample;
+    private DateTime? _previousWall;
 
     internal void SuspendAttention()
     {
@@ -37,6 +38,7 @@ public sealed partial class AutonomousPetBrain
         _watching = false;
         ResetProximity();
         _previousIdle = null;
+        _previousWall = null;
     }
 
     // 到点先重抽，忙碌或静止时直接跳过，不累计次数。
@@ -114,12 +116,18 @@ public sealed partial class AutonomousPetBrain
         bool watching = free && _watching && DailyPose?.Kind == DailyGesture.ShyGlance && _queuedDaily == null;
         if ((!ready && !watching) || !settings.GazeFollowEnabled || settings.ClickThroughEnabled) cursor = null;
         bool near = Approached(now, cursor, watching ? 250 : 1200);
-        // 只认连续采样中从长时间空闲到刚恢复输入的变化，错过时不补发。
-        long away = _previousIdle ?? 0;
+        // 认连续采样中从长时间空闲到恢复输入，以及合盖/休眠唤醒（单调时钟与挂钟同时跨越满十分钟）；错过时不补发。
+        long sampleGap = unchecked(now - _previousSample);
+        long wallGap = _previousWall is DateTime prevWall ? (long)(_clockLocal - prevWall).TotalMilliseconds : 0;
+        bool resumedFromSleep = _previousIdle.HasValue && sampleGap >= 600_000 && wallGap >= 600_000;
+        long away = resumedFromSleep
+            ? Math.Max(_previousIdle ?? 0, Math.Min(sampleGap, wallGap))
+            : (_previousIdle ?? 0);
         bool returned = away >= 600_000 && idleMs is >= 0 and < 2000 &&
-            unchecked(now - _previousSample) is >= 0 and <= 2000;
+            (sampleGap is >= 0 and <= 2000 || resumedFromSleep);
         _previousIdle = idleMs;
         _previousSample = now;
+        _previousWall = idleMs.HasValue && _rhythm.Started ? _clockLocal : null;
         bool gentle = Personality.Upset > 0 || Drowsiness >= .5;
         if (watching && near)
         {

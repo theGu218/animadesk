@@ -95,6 +95,18 @@ public static partial class Program
             Eq(PetBehaviorPhase.Idle, sim.Brain.Phase, "阅读完毕没有补播");
         });
 
+        Run("情绪：站立时连续戳身前四次返回已接受，委屈期间再次戳身返回拒收", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var sim = new PetSimulation(manifest, world, floor, ParkingMode.StandInPlace);
+            for (int i = 0; i < 4; i++)
+                True(sim.Brain.Poke(i * 1000), $"第 {i + 1} 次戳身应有回应");
+            Eq(CompanionMood.Upset, sim.Brain.Personality.Mood, "第 4 次后进入委屈");
+            sim.Advance(4000);
+            Eq(PetBehaviorPhase.Idle, sim.Brain.Phase, "垂翅收完回到站立");
+            True(!sim.Brain.Poke(9000), "委屈冷却期戳身返回 false，不触发动作或回弹");
+        });
+
         Run("情绪：同一批附近活动场景，开心偏向轻快动作，委屈偏向安静动作，平复后恢复", () =>
         {
             var world = MakeSingleWorld(out _, out _);

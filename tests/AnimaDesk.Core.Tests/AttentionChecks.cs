@@ -269,5 +269,35 @@ public static partial class Program
                 Eq(DailyGesture.HeadTilt, b.DailyPose?.Kind, "离开后可以重新靠近");
             }
         });
+
+        Run("关注：合盖或休眠唤醒满十分钟可温柔欢迎，改时间、短休眠、隐藏和睡觉不误触发", () =>
+        {
+            var s = new PetSettings { Parking = ParkingMode.StandInPlace, Attention = AttentionFrequency.Occasional };
+            foreach (var reason in new[] { "短休眠", "休眠门槛", "久别休眠", "仅改时间", "仅单调跳变", "休眠前隐藏", "休眠前睡觉", "采样失败" })
+            {
+                var b = Stand(s);
+                Eq(AttentionCue.None, b.ObserveAttention(s, 0, null, 120), "休眠前正常采样");
+                long elapsed = reason switch
+                {
+                    "短休眠" => 599_999,
+                    "休眠门槛" or "仅单调跳变" or "采样失败" => 600_000,
+                    _ => 1_800_000
+                };
+                if (reason == "休眠前隐藏") b.SuspendAttention();
+                if (reason == "休眠前睡觉") b.EnterSleep();
+                if (reason == "采样失败") b.ObserveAttention(s, 120, null, null);
+                long now = reason == "仅改时间" ? 120 : elapsed;
+                var wall = reason == "仅单调跳变" ? morning : morning.AddMilliseconds(elapsed);
+                b.UpdateClock(s, wall, now);
+                var cue = b.ObserveAttention(s, now, null, 10);
+                bool expected = reason is "休眠门槛" or "久别休眠";
+                Eq(expected ? AttentionCue.Welcome : AttentionCue.None, cue, reason);
+                if (reason == "休眠门槛") Eq(DailyGesture.HeadTilt, b.DailyPose?.Kind, "休眠短别歪头");
+                if (reason == "久别休眠") Eq(DailyGesture.Greet, b.DailyPose?.Kind, "休眠久别挥手");
+                if (reason == "休眠前睡觉") Eq(PetBehaviorPhase.Sleep, b.Phase, "休眠不惊醒");
+                b.UpdateClock(s, wall.AddMilliseconds(120), now + 120);
+                Eq(AttentionCue.None, b.ObserveAttention(s, now + 120, null, 30), "休眠欢迎不重复");
+            }
+        });
     }
 }

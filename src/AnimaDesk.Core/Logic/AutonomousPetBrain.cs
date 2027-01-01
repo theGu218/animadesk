@@ -269,6 +269,7 @@ public sealed partial class AutonomousPetBrain
 
     internal CompanionPersonality Personality { get; } = new();
     private readonly DailyRhythm _rhythm = new();
+    private DateTime _clockLocal;
     private double Drowsiness => _rhythm.Started ? _rhythm.Drowsiness : Personality.IsNight ? 1 : 0;
     private double Playfulness => Personality.Joy * Math.Max(0, 1 - 2 * Drowsiness);
 
@@ -276,6 +277,7 @@ public sealed partial class AutonomousPetBrain
     {
         Personality.Update(settings, local.Hour, now);
         _attentionTime = now;
+        _clockLocal = local;
         _rhythm.UpdateClock(local, now, settings.NightSleepEnabled, _random);
     }
     private double _activityMs;   // 收到播放完成回调时结束，超时只作兜底
@@ -804,7 +806,7 @@ public sealed partial class AutonomousPetBrain
         {
             Routine.AfterStudy => true,
             Routine.ReturnHome => Nearby != null && CanWalkBothWays,
-            Routine.SleepyYawn => Personality.IsNight && CanYawn,
+            Routine.SleepyYawn => Drowsiness >= .5 && CanYawn,
             Routine.AfterWalk => Nearby != null || _parkingMode == ParkingMode.FreeHover && _perchedId is long id &&
                 FindById(surfaces, id) is { } s && (s.Kind == SurfaceKind.TaskbarFloor || s.Width >= _width),
             _ => false

@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private readonly MotionFeelEngine _motionFeel = new();
     private readonly TrayIconService _trayService;
     private bool _renderingHooked;
+    private TimeSpan _lastRenderingTime = TimeSpan.MinValue;
     private readonly Stopwatch _stopwatch = new();
     private readonly Random _rng = new();
     private readonly DesktopSurfaceProvider _surfaceProvider = new();
@@ -299,6 +300,7 @@ public partial class MainWindow : Window
     {
         if (!_renderingHooked) return;
         _renderingHooked = false;
+        _lastRenderingTime = TimeSpan.MinValue;
         CompositionTarget.Rendering -= OnTick;
     }
 
@@ -306,6 +308,14 @@ public partial class MainWindow : Window
     {
         if (_brain is null || !IsVisible)
             return;
+
+        // WPF 同一帧内可能多次触发 CompositionTarget.Rendering，按 RenderingTime 去重避免重复推进。
+        if (e is RenderingEventArgs re)
+        {
+            if (re.RenderingTime == _lastRenderingTime)
+                return;
+            _lastRenderingTime = re.RenderingTime;
+        }
 
         double deltaMs = _stopwatch.Elapsed.TotalMilliseconds;
         _stopwatch.Restart();
@@ -459,7 +469,7 @@ public partial class MainWindow : Window
         MotionScale.ScaleY = xf.ScaleY;
         MotionRotate.Angle = xf.RotationDeg;
         MotionTranslate.X = xf.OffsetX / dpi.DpiScaleX;
-        MotionTranslate.Y = xf.OffsetY / dpi.DpiScaleY - liftDip;
+        MotionTranslate.Y = xf.OffsetY / dpi.DpiScaleY - liftDip * _settings.Scale;
     }
 
     private bool TryComputeGaze(double deltaMs, out GridCoord gazeFrame)
@@ -710,11 +720,10 @@ public partial class MainWindow : Window
         }
         else if (allowClick && _brain is not null)
         {
-            _motionFeel.TriggerPatBounce();
-
             // 睡着时点一下温柔叫醒，不再强行跳来跳去。
             if (_brain.Phase == PetBehaviorPhase.Sleep)
             {
+                _motionFeel.TriggerPatBounce();
                 _brain.WakeUp();
                 if (_brain.Phase == PetBehaviorPhase.Idle) PlayDailyReaction(DailyGesture.Greet);
                 SyncMenus();
@@ -724,14 +733,17 @@ public partial class MainWindow : Window
             long now = Environment.TickCount64;
             if (!wasHeadPat)
             {
+                // 仅在戳身被实际接受（非委屈冷却 / 非忙碌）时才做 Q 弹反馈，避免拒收动作时仍被压扁弹一下。
                 if (_brain.Poke(now))
                 {
+                    _motionFeel.TriggerPatBounce();
                     _player.CancelHeadPat();
                     ResetIdleEffects();
                 }
                 return;
             }
 
+            _motionFeel.TriggerPatBounce();
             _brain.Personality.Pat(now);
             if (_brain.Phase is PetBehaviorPhase.Activity or PetBehaviorPhase.Idle)
             {

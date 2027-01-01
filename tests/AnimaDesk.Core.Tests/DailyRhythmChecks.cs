@@ -225,5 +225,41 @@ public static partial class Program
             sim.Advance(60_000);
             True(sim.Brain.Phase != PetBehaviorPhase.Sleep, "禁用后不睡");
         });
+
+        Run("作息：午后低谷点头也能衔接哈欠，上午清醒时仍保持单发", () =>
+        {
+            var world = MakeSingleWorld(out var floor, out _);
+            var sleepy = AnimSet(PetActionState.Idle, PetActionState.Yawn, PetActionState.CurlUp, PetActionState.Sleep);
+            foreach (int hour in new[] { 10, 14 })
+            {
+                var b = new AutonomousPetBrain(0, 0, 192, 208, new ScriptedRandom(0, 0, 0, 0, .2, 0))
+                    { DailyGesturesEnabled = true };
+                LandOn(b, floor, world, true, 900);
+                var settings = new PetSettings();
+                b.UpdateClock(settings, new DateTime(2027, 1, 1, hour, 0, 0), 0);
+                b.SetFrequency(ActivityFrequency.VeryEnergetic);
+                BehaviorStepResult Advance(int ms)
+                {
+                    BehaviorStepResult last = default;
+                    for (int left = ms; left > 0; left -= 50)
+                        last = b.Step(Math.Min(50, left), world, CompanionMode.Lively, true, false, sleepy);
+                    return last;
+                }
+                Advance(3000);
+                Eq(DailyGesture.DrowsyNod, b.DailyPose?.Kind, $"自主困倦点头 {hour} 点");
+                Advance((int)DailyPose.DurationMs(DailyGesture.DrowsyNod));
+                Eq(PetBehaviorPhase.Idle, b.Phase, "先收势");
+                var next = Advance(500);
+                if (hour == 14)
+                {
+                    Eq(PetActionState.Yawn, next.RequestedAnimation, "午后困倦柔和衔接哈欠");
+                    Eq(PetBehaviorPhase.Emote, next.Phase, "午后哈欠是独立表情不入睡");
+                }
+                else
+                {
+                    Eq(PetBehaviorPhase.Idle, next.Phase, "上午清醒不额外接哈欠");
+                }
+            }
+        });
     }
 }
