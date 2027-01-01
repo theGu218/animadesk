@@ -974,7 +974,9 @@ public partial class MainWindow : Window
                 _brain.WakeUp();
                 SyncMenus();
             }
-            _motionFeel.TriggerPatBounce();
+            // 动作点播不在点击瞬间触发 Q 弹压扁：scaleY 0.93/scaleX 1.03 的挤压回弹叠在
+            // 图生视频版托腮的切入上，看起来正是「先缩一下再放大」的放大缩小感（动作 002）。
+            // 点击桌宠本体、摸头、叫醒仍保留 Q 弹反馈（见 SpriteImage 左键与 ToggleSleep）。
             PlayInteraction(state);
             if (_brain?.Phase == PetBehaviorPhase.Activity && state is PetActionState.ReadBook or PetActionState.Coding)
             {
